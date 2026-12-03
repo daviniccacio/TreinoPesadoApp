@@ -1,9 +1,9 @@
 // ============================================================================
 // DOCUMENTAÇÃO: HELPER DE IDENTIFICAÇÃO DO TREINO DO DIA (TODAY WORKOUT HELPER)
 // ============================================================================
-// Lê as fichas prescritas (workout_plans) e personalizadas (custom_workouts)
-// do aluno, normaliza os dias da semana e identifica o treino de hoje ou o
-// próximo dia programado.
+// Valida o personal_id ativo do aluno, busca o nome do Personal Trainer,
+// lê as fichas prescritas (workout_plans) e personalizadas (custom_workouts)
+// e identifica o treino de hoje ou o próximo dia programado.
 // ============================================================================
 
 import { supabase } from '@/lib/supabase';
@@ -14,6 +14,7 @@ export interface TodayWorkoutItem {
   title: string;
   subtitle: string;
   type: 'prescribed' | 'custom';
+  personalName?: string | null;
   dayIndices: number[];
 }
 
@@ -76,9 +77,6 @@ const DAY_STRING_TO_INDEX: Record<string, number> = {
   saturday: 6,
 };
 
-/**
- * Remove acentos e espaços extras para comparação segura dos dias da semana
- */
 function normalizeDayToken(value: string): string {
   return value
     .normalize('NFD')
@@ -87,9 +85,6 @@ function normalizeDayToken(value: string): string {
     .trim();
 }
 
-/**
- * Converte o campo days_of_week / day_of_week em índices numéricos (0 = Dom ... 6 = Sáb)
- */
 export function parseDaysToIndices(rawDays: unknown): number[] {
   if (!rawDays) return [];
 
@@ -127,9 +122,6 @@ export function parseDaysToIndices(rawDays: unknown): number[] {
   return Array.from(indices).sort((a, b) => a - b);
 }
 
-/**
- * Encontra o próximo treino agendado nos próximos 6 dias
- */
 function findNextScheduledWorkout(
   allWorkouts: TodayWorkoutItem[],
   todayIndex: number
@@ -150,9 +142,6 @@ function findNextScheduledWorkout(
   return null;
 }
 
-/**
- * Busca as fichas do aluno logado e determina o estado do treino de hoje
- */
 export async function fetchTodayWorkoutSummary(): Promise<TodayWorkoutSummary> {
   const now = new Date();
   const todayIndex = now.getDay();
@@ -171,34 +160,66 @@ export async function fetchTodayWorkoutSummary(): Promise<TodayWorkoutSummary> {
     };
   }
 
-  const allWorkouts: TodayWorkoutItem[] = [];
+  // 1. Verifica qual Personal está vinculado atualmente ao aluno
+  let activePersonalId: string | null = null;
+  let activePersonalName: string | null = null;
 
-  // 1. Busca fichas prescritas pelo Personal
   try {
-    const { data: prescribedData, error } = await supabase
-      .from('workout_plans')
-      .select('id, name, description, objective, days_of_week')
-      .eq('student_id', user.id)
-      .order('created_at', { ascending: false });
+    const { data: studentProfile } = await supabase
+      .from('profiles')
+      .select('personal_id')
+      .eq('id', user.id)
+      .maybeSingle();
 
-    if (!error && prescribedData) {
-      prescribedData.forEach((item: any) => {
-        allWorkouts.push({
-          id: item.id,
-          title: sanitizeInput(item.name || 'Ficha Prescrita'),
-          subtitle: sanitizeInput(
-            item.objective || item.description || 'Ficha do Personal'
-          ),
-          type: 'prescribed',
-          dayIndices: parseDaysToIndices(item.days_of_week),
-        });
-      });
+    if (studentProfile?.personal_id) {
+      activePersonalId = studentProfile.personal_id;
+
+      const { data: personalProfile } = await supabase
+        .from('profiles')
+        .select('full_name')
+        .eq('id', activePersonalId)
+        .maybeSingle();
+
+      if (personalProfile?.full_name) {
+        activePersonalName = sanitizeInput(personalProfile.full_name.trim());
+      }
     }
   } catch (err) {
-    console.warn('[todayWorkoutHelper] Erro ao buscar workout_plans:', err);
+    console.warn('[todayWorkoutHelper] Erro ao verificar personal vinculado:', err);
   }
 
-  // 2. Busca treinos personalizados criados pelo aluno
+  const allWorkouts: TodayWorkoutItem[] = [];
+
+  // 2. Busca fichas prescritas SOMENTE se houver Personal vinculado ativo
+  if (activePersonalId) {
+    try {
+      const { data: prescribedData, error } = await supabase
+        .from('workout_plans')
+        .select('id, name, description, objective, days_of_week')
+        .eq('student_id', user.id)
+        .eq('personal_id', activePersonalId)
+        .order('created_at', { ascending: false });
+
+      if (!error && prescribedData) {
+        prescribedData.forEach((item: any) => {
+          allWorkouts.push({
+            id: item.id,
+            title: sanitizeInput(item.name || 'Ficha Prescrita'),
+            subtitle: sanitizeInput(
+              item.objective || item.description || 'Ficha recomendada'
+            ),
+            type: 'prescribed',
+            personalName: activePersonalName,
+            dayIndices: parseDaysToIndices(item.days_of_week),
+          });
+        });
+      }
+    } catch (err) {
+      console.warn('[todayWorkoutHelper] Erro ao buscar workout_plans:', err);
+    }
+  }
+
+  // 3. Busca treinos personalizados criados pelo próprio aluno
   try {
     const { data: customData, error } = await supabase
       .from('custom_workouts')
@@ -224,6 +245,7 @@ export async function fetchTodayWorkoutSummary(): Promise<TodayWorkoutSummary> {
           title: sanitizeInput(item.title || 'Treino Personalizado'),
           subtitle: sanitizeInput(item.description || 'Criado por você'),
           type: 'custom',
+          personalName: null,
           dayIndices: parseDaysToIndices(rawDay),
         });
       });
@@ -241,7 +263,6 @@ export async function fetchTodayWorkoutSummary(): Promise<TodayWorkoutSummary> {
     };
   }
 
-  // Filtra os treinos agendados para hoje
   const todayWorkouts = allWorkouts.filter((w) =>
     w.dayIndices.includes(todayIndex)
   );

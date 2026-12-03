@@ -1,9 +1,8 @@
 // ============================================================================
 // DOCUMENTAÇÃO: TELA MEUS TREINOS (ÁREA DO ALUNO) COM SKELETON LOADING
 // ============================================================================
-// Exibe as fichas de treino do personal e do aluno.
-// Inclui esqueletos animados para carregamento da lista e modal de detalhes,
-// utilizando as relações oficiais 'plan_exercises' e 'custom_workout_exercises'.
+// Exibe as fichas de treino do personal vinculado (com o nome do Personal)
+// e os treinos personalizados do aluno.
 // ============================================================================
 
 import React, { useState } from "react";
@@ -34,7 +33,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { MotiView } from "moti";
 
 import { supabase } from "@/lib/supabase";
-import { sanitizeInput } from "@/lib/security"; // Importação da função de sanitização
+import { sanitizeInput } from "@/lib/security";
 import { CustomModal } from "@/components/CustomModal";
 import { Skeleton } from "@/components/SkeletonLoading";
 
@@ -61,6 +60,7 @@ interface WorkoutCardItem {
   title: string;
   type: "personal" | "custom";
   subtitle: string;
+  personalName?: string | null;
   day_of_week: string;
   raw_days?: any;
 }
@@ -147,9 +147,6 @@ function ModalExercisesSkeleton() {
   );
 }
 
-/**
- * Formata os dias da semana para exibição com nomes completos
- */
 function formatDaysOfWeek(rawDays: any): string {
   if (!rawDays) return "Ficha Semanal";
 
@@ -215,9 +212,6 @@ function formatDaysOfWeek(rawDays: any): string {
   return formattedList.join(", ");
 }
 
-/**
- * Formata o peso ou observação de carga evitando duplicar a unidade "kg"
- */
 function formatWeight(rawWeight: any): string {
   if (!rawWeight) return "Carga livre";
   const str = String(rawWeight).trim();
@@ -232,14 +226,6 @@ function formatWeight(rawWeight: any): string {
   return str;
 }
 
-/**
- * ============================================================================
- * DOCUMENTAÇÃO: SANITIZAÇÃO SEGURA PARA FAIXAS DE REPETIÇÕES
- * ============================================================================
- * Preserva hífens (-) e barras (/) usados em prescrições de treino
- * (ex: "10-12", "8-10", "12/10/8"), removendo apenas caracteres perigosos.
- * ============================================================================
- */
 function sanitizeReps(rawReps: any): string {
   if (rawReps === null || rawReps === undefined) return "10-12";
   const cleaned = String(rawReps)
@@ -250,7 +236,7 @@ function sanitizeReps(rawReps: any): string {
 }
 
 /**
- * Busca as fichas atribuídas pelo personal e os treinos personalizados do aluno
+ * Busca as fichas atribuídas pelo Personal atualmente vinculado e os treinos do aluno
  */
 async function fetchStudentWorkouts(): Promise<WorkoutCardItem[]> {
   const {
@@ -261,35 +247,71 @@ async function fetchStudentWorkouts(): Promise<WorkoutCardItem[]> {
 
   const combinedList: WorkoutCardItem[] = [];
 
+  // 1. Verifica qual Personal está atualmente vinculado ao aluno e busca o nome dele
+  let activePersonalId: string | null = null;
+  let activePersonalName: string | null = null;
+
   try {
-    const { data: prescribedData, error } = await supabase
-      .from("workout_plans")
-      .select("*")
-      .eq("student_id", user.id);
+    const { data: studentProfile } = await supabase
+      .from("profiles")
+      .select("personal_id")
+      .eq("id", user.id)
+      .maybeSingle();
 
-    if (!error && prescribedData) {
-      prescribedData.forEach((item: any) => {
-        const rawDay =
-          item.day_of_week ||
-          item.days_of_week ||
-          item.week_day ||
-          item.day ||
-          item.target_day;
+    if (studentProfile?.personal_id) {
+      activePersonalId = studentProfile.personal_id;
 
-        combinedList.push({
-          id: item.id,
-          title: sanitizeInput(item.name || item.title || "Treino do Personal"),
-          type: "personal",
-          subtitle: sanitizeInput(item.goal || item.description || "Ficha recomendada"),
-          day_of_week: formatDaysOfWeek(rawDay),
-          raw_days: rawDay,
-        });
-      });
+      const { data: personalProfile } = await supabase
+        .from("profiles")
+        .select("full_name")
+        .eq("id", activePersonalId)
+        .maybeSingle();
+
+      if (personalProfile?.full_name) {
+        activePersonalName = sanitizeInput(personalProfile.full_name.trim());
+      }
     }
   } catch (e) {
-    console.warn("Erro ao carregar workout_plans:", e);
+    console.warn("Erro ao buscar dados do personal vinculado:", e);
   }
 
+  // 2. Busca fichas prescritas SOMENTE se houver Personal vinculado ativo
+  if (activePersonalId) {
+    try {
+      const { data: prescribedData, error } = await supabase
+        .from("workout_plans")
+        .select("*")
+        .eq("student_id", user.id)
+        .eq("personal_id", activePersonalId);
+
+      if (!error && prescribedData) {
+        prescribedData.forEach((item: any) => {
+          const rawDay =
+            item.day_of_week ||
+            item.days_of_week ||
+            item.week_day ||
+            item.day ||
+            item.target_day;
+
+          combinedList.push({
+            id: item.id,
+            title: sanitizeInput(item.name || item.title || "Treino do Personal"),
+            type: "personal",
+            subtitle: sanitizeInput(
+              item.objective || item.goal || item.description || "Ficha recomendada"
+            ),
+            personalName: activePersonalName,
+            day_of_week: formatDaysOfWeek(rawDay),
+            raw_days: rawDay,
+          });
+        });
+      }
+    } catch (e) {
+      console.warn("Erro ao carregar workout_plans:", e);
+    }
+  }
+
+  // 3. Busca treinos personalizados criados pelo próprio aluno (mantidos sempre)
   try {
     const { data: customData, error } = await supabase
       .from("custom_workouts")
@@ -313,6 +335,7 @@ async function fetchStudentWorkouts(): Promise<WorkoutCardItem[]> {
           title: sanitizeInput(item.title || "Treino Personalizado"),
           type: "custom",
           subtitle: sanitizeInput(item.description || "Criado por mim"),
+          personalName: null,
           day_of_week: formatDaysOfWeek(rawDay),
           raw_days: rawDay,
         });
@@ -325,19 +348,6 @@ async function fetchStudentWorkouts(): Promise<WorkoutCardItem[]> {
   return combinedList;
 }
 
-/**
- * ============================================================================
- * DOCUMENTAÇÃO: BUSCA CORRIGIDA DE EXERCÍCIOS PARA PRÉ-VISUALIZAÇÃO
- * ============================================================================
- * 1. Para fichas do Personal ('personal'): consulta 'workout_plans' com a
- *    relação 'plan_exercises' (ordenando por 'order_index'), igual à tela de
- *    execução do treino.
- * 2. Para treinos do Aluno ('custom'): consulta 'custom_workouts' com a
- *    relação 'custom_workout_exercises'.
- * 3. Complementa os nomes e grupos musculares consultando a tabela 'exercises'
- *    através dos 'exercise_id' vinculados.
- * ============================================================================
- */
 async function fetchWorkoutExercises(
   workoutId: string,
   type: "personal" | "custom"
@@ -396,7 +406,6 @@ async function fetchWorkoutExercises(
 
   if (rawItems.length === 0) return [];
 
-  // Busca nomes e categorias musculares na tabela 'exercises' usando os IDs vinculados
   const exerciseIds = Array.from(
     new Set(rawItems.map((item: any) => item.exercise_id).filter(Boolean))
   );
@@ -770,8 +779,19 @@ export default function MyWorkoutsScreen() {
                   </View>
 
                   <View className="flex-row items-center justify-between mt-3 pt-3 border-t border-[#e2dfe1]/60 dark:border-zinc-800">
-                    <Text className="text-[10px] font-sans-bold text-[#71717a] dark:text-zinc-500 uppercase tracking-wider">
-                      {isPersonal ? "Ficha do Personal" : "Criado por mim"}
+                    <Text
+                      className={`text-[10px] font-sans-bold uppercase tracking-wider flex-1 mr-2 ${
+                        isPersonal
+                          ? "text-[#59C83A]"
+                          : "text-[#71717a] dark:text-zinc-500"
+                      }`}
+                      numberOfLines={1}
+                    >
+                      {isPersonal
+                        ? workout.personalName
+                          ? `Personal: ${workout.personalName}`
+                          : "Ficha do Personal"
+                        : "Criado por mim"}
                     </Text>
 
                     <View className="flex-row items-center gap-1.5">
@@ -872,7 +892,9 @@ export default function MyWorkoutsScreen() {
                   </Text>
                   <Text className="text-xs font-sans-bold text-[#1b1b1d] dark:text-white">
                     {selectedWorkoutForDetails?.type === "personal"
-                      ? "Prescrito pelo Personal"
+                      ? selectedWorkoutForDetails.personalName
+                        ? `Personal: ${selectedWorkoutForDetails.personalName}`
+                        : "Prescrito pelo Personal"
                       : "Personalizado"}
                   </Text>
                 </View>

@@ -1,8 +1,8 @@
 // ============================================================================
 // DOCUMENTAÇÃO: CARD HERO "TREINO DE HOJE" (HOME DO ALUNO)
 // ============================================================================
-// Alinhado ao design system do app (rounded-2xl, p-4, #59C83A) e com badge
-// de calendário idêntica à tela Meus Treinos.
+// Alinhado ao design system do app (rounded-2xl, p-4, #59C83A), com badge
+// de calendário idêntica à tela Meus Treinos e identificação do Personal.
 // ============================================================================
 
 import React, { useState, useCallback, useEffect } from 'react';
@@ -236,7 +236,9 @@ export function TodayWorkoutHeroCard() {
       >
         {activeWorkout.subtitle} •{' '}
         {activeWorkout.type === 'prescribed'
-          ? 'Ficha do Personal'
+          ? activeWorkout.personalName
+            ? `Personal: ${activeWorkout.personalName}`
+            : 'Ficha do Personal'
           : 'Treino Personalizado'}
       </Text>
 
