@@ -24,6 +24,7 @@ import { Image } from "expo-image";
 import { supabase } from "@/lib/supabase";
 import { sanitizeInput } from "@/lib/security"; // 🟢 Importação do módulo de sanitização
 import { Skeleton } from "@/components/SkeletonLoading";
+import { TodayWorkoutHeroCard } from '@/components/TodayWorkoutHeroCard';
 
 // --- TIPAGENS DE DADOS ---
 interface Category {
@@ -167,39 +168,7 @@ export default function HomeScreen() {
             </Text>
           </MotiView>
 
-          {/* 2. BANNER MONTAR MEU TREINO */}
-          <MotiView
-            from={{ opacity: 0, scale: 0.94, translateY: 8 }}
-            animate={{ opacity: 1, scale: 1, translateY: 0 }}
-            transition={{
-              type: "spring",
-              damping: 15,
-              stiffness: 130,
-              delay: 40,
-            } as any}
-            className="mb-5"
-          >
-            <TouchableOpacity
-              onPress={() => router.push("/(aluno)/create-workout" as any)}
-              activeOpacity={0.85}
-              className="bg-[#59C83A] px-4 py-3.5 rounded-2xl flex-row items-center justify-between shadow-sm"
-            >
-              <View className="flex-row items-center flex-1 mr-2">
-                <View className="w-9 h-9 rounded-xl bg-white/20 items-center justify-center mr-3">
-                  <Plus size={20} color="#FFFFFF" weight="bold" />
-                </View>
-                <View className="flex-1">
-                  <Text className="text-sm font-outfit text-white">
-                    Montar Meu Treino
-                  </Text>
-                  <Text className="text-[11px] font-sans-medium text-white/90">
-                    Crie uma rotina personalizada
-                  </Text>
-                </View>
-              </View>
-              <CaretRight size={18} color="#FFFFFF" weight="bold" />
-            </TouchableOpacity>
-          </MotiView>
+          <TodayWorkoutHeroCard/>
 
           {/* TÍTULO DA SEÇÃO */}
           <Text className="text-sm font-outfit text-[#1b1b1d] dark:text-white mb-3">
