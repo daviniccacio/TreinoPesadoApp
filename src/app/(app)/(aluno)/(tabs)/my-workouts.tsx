@@ -1,8 +1,9 @@
 // ============================================================================
-// DOCUMENTAÇÃO: TELA MEUS TREINOS (ÁREA DO ALUNO) COM SKELETON LOADING
+// DOCUMENTAÇÃO: TELA MEUS TREINOS (ÁREA DO ALUNO) COM BUSCA SEM ACENTOS
 // ============================================================================
 // Exibe as fichas de treino do personal vinculado (com o nome do Personal)
-// e os treinos personalizados do aluno.
+// e os treinos personalizados do aluno, com filtro por categoria e busca
+// tolerante a acentos e maiúsculas.
 // ============================================================================
 
 import React, { useState } from "react";
@@ -13,6 +14,7 @@ import {
   TouchableOpacity,
   RefreshControl,
   Modal,
+  TextInput,
   useColorScheme,
 } from "react-native";
 import { useRouter } from "expo-router";
@@ -28,12 +30,15 @@ import {
   Calendar,
   Target,
   X,
+  MagnifyingGlass,
+  XCircle,
 } from "phosphor-react-native";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { MotiView } from "moti";
 
 import { supabase } from "@/lib/supabase";
 import { sanitizeInput } from "@/lib/security";
+import { matchesNormalizedText } from "@/utils/textNormalize";
 import { CustomModal } from "@/components/CustomModal";
 import { Skeleton } from "@/components/SkeletonLoading";
 
@@ -471,6 +476,7 @@ export default function MyWorkoutsScreen() {
   const queryClient = useQueryClient();
 
   const [selectedFilter, setSelectedFilter] = useState<FilterType>("all");
+  const [searchQuery, setSearchQuery] = useState<string>("");
   const [selectedWorkoutForDetails, setSelectedWorkoutForDetails] = useState<WorkoutCardItem | null>(null);
 
   const [modalConfig, setModalConfig] = useState<{
@@ -594,10 +600,26 @@ export default function MyWorkoutsScreen() {
     });
   }
 
+  // FILTRAGEM POR ABA + BUSCA SEM ACENTOS
+  const cleanSearch = sanitizeInput(searchQuery);
+
   const filteredWorkouts = workouts.filter((item) => {
-    if (selectedFilter === "personal") return item.type === "personal";
-    if (selectedFilter === "custom") return item.type === "custom";
-    return true;
+    const matchesCategory =
+      selectedFilter === "personal"
+        ? item.type === "personal"
+        : selectedFilter === "custom"
+        ? item.type === "custom"
+        : true;
+
+    if (!matchesCategory) return false;
+    if (!cleanSearch.trim()) return true;
+
+    return (
+      matchesNormalizedText(item.title, cleanSearch) ||
+      matchesNormalizedText(item.subtitle, cleanSearch) ||
+      matchesNormalizedText(item.day_of_week, cleanSearch) ||
+      matchesNormalizedText(item.personalName, cleanSearch)
+    );
   });
 
   const safeTopPadding = Math.max(insets?.top || 0, 16);
@@ -632,6 +654,25 @@ export default function MyWorkoutsScreen() {
           <Plus size={20} color="#FFFFFF" weight="bold" />
         </TouchableOpacity>
       </MotiView>
+
+      {/* BARRA DE BUSCA SEM ACENTOS */}
+      <View className="bg-[#f8f9fa] dark:bg-zinc-900 flex-row items-center px-3.5 py-2.5 rounded-2xl border border-[#e2dfe1] dark:border-zinc-800 mb-3">
+        <MagnifyingGlass size={18} color={isDark ? "#59C83A" : "#414755"} />
+        <TextInput
+          className="flex-1 ml-2.5 text-[#1b1b1d] dark:text-white text-sm font-sans-medium"
+          placeholder="Buscar treino, dia ou objetivo..."
+          placeholderTextColor={isDark ? "#71717a" : "#a09da1"}
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        {searchQuery.length > 0 && (
+          <TouchableOpacity onPress={() => setSearchQuery("")}>
+            <XCircle size={18} color={isDark ? "#71717a" : "#808591"} />
+          </TouchableOpacity>
+        )}
+      </View>
 
       {/* FILTROS DE CATEGORIA */}
       <View className="mb-4">
@@ -708,7 +749,9 @@ export default function MyWorkoutsScreen() {
               Nenhum treino encontrado
             </Text>
             <Text className="font-sans-medium text-[#71717a] dark:text-zinc-400 text-xs text-center mt-1 leading-5">
-              {selectedFilter === "personal"
+              {searchQuery.trim().length > 0
+                ? `Nenhum treino encontrado para "${searchQuery}".`
+                : selectedFilter === "personal"
                 ? "Seu personal trainer ainda não prescreveu fichas nesta categoria."
                 : selectedFilter === "custom"
                 ? "Você ainda não criou nenhum treino personalizado."

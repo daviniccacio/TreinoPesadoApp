@@ -2,7 +2,8 @@
 // DOCUMENTAÇÃO: TELA DE CRIAÇÃO / EDIÇÃO DE TREINO CUSTOMIZADO (MULTI-DIAS)
 // ============================================================================
 // Permite ao aluno criar ou editar uma ficha personalizada escolhendo um ou
-// MÚLTIPLOS dias da semana com proteção de dados e salvamento otimizado.
+// MÚLTIPLOS dias da semana com busca de exercícios sem acentos, proteção de
+// dados e salvamento otimizado.
 // ============================================================================
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
@@ -41,6 +42,7 @@ import { getExerciseGif } from "@/lib/exerciseGifs";
 import { CustomModal } from "@/components/CustomModal";
 import { Skeleton } from "@/components/SkeletonLoading";
 import { sanitizeInput } from "@/lib/security";
+import { matchesNormalizedText } from "@/utils/textNormalize";
 
 const DAYS_OF_WEEK = [
   "Livre",
@@ -162,9 +164,9 @@ export default function CreateOrEditWorkoutScreen() {
   const [workoutTitle, setWorkoutTitle] = useState("");
   const [workoutDescription, setWorkoutDescription] = useState("");
 
-  // 🟢 1. ESTADO ALTERADO PARA SUPORTAR MÚLTIPLOS DIAS (ARRAY)
+  // ESTADO PARA SUPORTAR MÚLTIPLOS DIAS (ARRAY)
   const [selectedDays, setSelectedDays] = useState<string[]>(["Livre"]);
-  
+
   const [selectedExercises, setSelectedExercises] = useState<SelectedExercise[]>([]);
   const [isLoadingWorkout, setIsLoadingWorkout] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -225,7 +227,7 @@ export default function CreateOrEditWorkoutScreen() {
     });
   }
 
-  // 🟢 2. FUNÇÃO DE ALTERNÂNCIA (TOGGLE) DE MULTI-DIAS
+  // FUNÇÃO DE ALTERNÂNCIA (TOGGLE) DE MULTI-DIAS
   function handleToggleDay(day: string) {
     if (day === "Livre") {
       setSelectedDays(["Livre"]);
@@ -233,12 +235,10 @@ export default function CreateOrEditWorkoutScreen() {
     }
 
     setSelectedDays((prev) => {
-      // Remove "Livre" se qualquer outro dia for selecionado
       const filtered = prev.filter((d) => d !== "Livre");
 
       if (filtered.includes(day)) {
         const next = filtered.filter((d) => d !== day);
-        // Se desmarcar tudo, volta para "Livre" por padrão
         return next.length === 0 ? ["Livre"] : next;
       } else {
         return [...filtered, day];
@@ -276,7 +276,7 @@ export default function CreateOrEditWorkoutScreen() {
     return unsubscribe;
   }, [navigation, isFormDirty, isSaved]);
 
-  // 🟢 3. CARREGAMENTO DOS DADOS PARA EDIÇÃO (PARSING DE TEXTO PARA ARRAY)
+  // CARREGAMENTO DOS DADOS PARA EDIÇÃO (PARSING DE TEXTO PARA ARRAY)
   useEffect(() => {
     async function loadWorkoutForEditing() {
       if (!planId) return;
@@ -314,7 +314,6 @@ export default function CreateOrEditWorkoutScreen() {
           setWorkoutTitle(data.title || "");
           setWorkoutDescription(data.description || "");
 
-          // Converte a string do Supabase (ex: "Segunda, Quarta") de volta para Array
           if (data.day_of_week) {
             const daysArray = data.day_of_week
               .split(",")
@@ -389,17 +388,16 @@ export default function CreateOrEditWorkoutScreen() {
     return ["TODOS", ...uniqueCategories];
   }, [availableExercises]);
 
+  // FILTRAGEM COM BUSCA SANITIZADA E NORMALIZADA (SEM ACENTOS / CASE-INSENSITIVE)
   const filteredExercises = useMemo(() => {
-    const cleanSearch = sanitizeInput(searchQuery).toLowerCase().trim();
+    const cleanSearch = sanitizeInput(searchQuery);
 
     return availableExercises.filter((item) => {
       const matchesCategory =
         selectedCategory === "TODOS" ||
         item.category_id?.toLowerCase().trim() === selectedCategory.toLowerCase().trim();
 
-      const matchesSearch = item.name
-        .toLowerCase()
-        .includes(cleanSearch);
+      const matchesSearch = matchesNormalizedText(item.name, cleanSearch);
 
       return matchesCategory && matchesSearch;
     });
@@ -510,7 +508,7 @@ export default function CreateOrEditWorkoutScreen() {
     [selectedExercises, expandedModalExerciseId]
   );
 
-  // 🟢 4. ENVIANDO DIAS FORMATADOS (JOIN COM VÍRGULAS)
+  // ENVIANDO DIAS FORMATADOS (JOIN COM VÍRGULAS)
   async function handleSaveWorkout() {
     const cleanTitle = sanitizeInput(workoutTitle);
     const cleanDescription = sanitizeInput(workoutDescription);
@@ -646,6 +644,7 @@ export default function CreateOrEditWorkoutScreen() {
 
       queryClient.invalidateQueries({ queryKey: ["student-workouts"] });
       queryClient.invalidateQueries({ queryKey: ["student-home-data"] });
+      queryClient.invalidateQueries({ queryKey: ["today-workout-hero"] });
       if (planId) {
         queryClient.invalidateQueries({
           queryKey: ["custom-workout-detail", planId],
@@ -757,7 +756,7 @@ export default function CreateOrEditWorkoutScreen() {
               </Text>
             </View>
 
-            {/* 🟢 5. INTERFACE DE COMPONENTES CHIP (MULTI-SELEÇÃO) */}
+            {/* INTERFACE DE COMPONENTES CHIP (MULTI-SELEÇÃO) */}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
