@@ -1,9 +1,8 @@
 // ============================================================================
 // DOCUMENTAÇÃO: CARD HERO "TREINO DE HOJE" (HOME DO ALUNO)
 // ============================================================================
-// Alinhado ao design system do app (rounded-2xl, p-4, #59C83A).
-// Destaca o treino do dia com início em 1 toque, exibe o status de descanso
-// com prévia do próximo treino ou mantém um estado discreto sem fichas.
+// Alinhado ao design system do app (rounded-2xl, p-4, #59C83A) e com badge
+// de calendário idêntica à tela Meus Treinos.
 // ============================================================================
 
 import React, { useState, useCallback, useEffect } from 'react';
@@ -14,7 +13,7 @@ import { MotiView } from 'moti';
 import {
   Barbell,
   Play,
-  CalendarBlank,
+  Calendar,
   CaretRight,
 } from 'phosphor-react-native';
 
@@ -62,7 +61,7 @@ export function TodayWorkoutHeroCard() {
     return (
       <View className="bg-[#f8f9fa] dark:bg-zinc-900 p-4 rounded-2xl mb-5 border border-[#e2dfe1] dark:border-zinc-800">
         <View className="flex-row items-center justify-between mb-3">
-          <Skeleton width={130} height={20} borderRadius={10} />
+          <Skeleton width={150} height={24} borderRadius={8} />
           <Skeleton width={40} height={40} borderRadius={12} />
         </View>
         <Skeleton width="70%" height={22} borderRadius={6} className="mb-1.5" />
@@ -74,32 +73,34 @@ export function TodayWorkoutHeroCard() {
 
   if (!data) return null;
 
-  // 2. ESTADO: SEM FICHAS CADASTRADAS (DISCRETO E SEM BOTÃO PESADO)
+  // 2. ESTADO: SEM FICHAS CADASTRADAS (DISCRETO)
   if (data.status === 'no_workouts') {
     return (
       <MotiView
         from={{ opacity: 0, translateY: 8 }}
         animate={{ opacity: 1, translateY: 0 }}
         transition={{ type: 'spring', damping: 24, stiffness: 160 } as any}
-        className="bg-[#f8f9fa] dark:bg-zinc-900 p-4 rounded-2xl mb-5 border border-[#e2dfe1] dark:border-zinc-800 flex-row items-center justify-between"
+        className="bg-[#f8f9fa] dark:bg-zinc-900 p-4 rounded-2xl mb-5 border border-[#e2dfe1] dark:border-zinc-800"
       >
-        <View className="flex-row items-center flex-1 mr-3">
-          <View className="w-11 h-11 rounded-xl bg-[#59C83A]/10 items-center justify-center border border-[#59C83A]/30 mr-3">
-            <Barbell size={22} color="#59C83A" weight="bold" />
-          </View>
-
-          <View className="flex-1">
-            <Text className="text-[10px] font-sans-bold text-[#59C83A] uppercase tracking-wider mb-0.5">
+        <View className="flex-row items-center justify-between mb-2">
+          <View className="bg-[#59C83A]/15 border border-[#59C83A]/30 px-2.5 py-1 rounded-lg flex-row items-center">
+            <Calendar size={12} color="#59C83A" weight="bold" />
+            <Text className="text-[11px] font-sans-bold text-[#59C83A] ml-1.5">
               {data.todayName}
             </Text>
-            <Text className="text-base font-outfit-extrabold text-[#1b1b1d] dark:text-white">
-              Nenhuma ficha ativa
-            </Text>
-            <Text className="text-xs font-sans-medium text-[#71717a] dark:text-zinc-400 mt-0.5">
-              Aguardando ficha do Personal ou criação em Meus Treinos.
-            </Text>
+          </View>
+
+          <View className="w-10 h-10 rounded-xl bg-[#59C83A]/10 items-center justify-center border border-[#59C83A]/30">
+            <Barbell size={20} color="#59C83A" weight="bold" />
           </View>
         </View>
+
+        <Text className="text-base font-outfit-extrabold text-[#1b1b1d] dark:text-white">
+          Nenhuma ficha ativa
+        </Text>
+        <Text className="text-xs font-sans-medium text-[#71717a] dark:text-zinc-400 mt-0.5">
+          Aguardando ficha do Personal ou criação em Meus Treinos.
+        </Text>
       </MotiView>
     );
   }
@@ -114,14 +115,19 @@ export function TodayWorkoutHeroCard() {
         className="bg-[#f8f9fa] dark:bg-zinc-900 p-4 rounded-2xl mb-5 border border-[#e2dfe1] dark:border-zinc-800"
       >
         <View className="flex-row items-center justify-between mb-2">
-          <View className="bg-zinc-200/80 dark:bg-zinc-800 px-2.5 py-1 rounded-full">
-            <Text className="text-[10px] font-sans-bold text-[#71717a] dark:text-zinc-300 uppercase tracking-wider">
+          <View className="bg-zinc-200/80 dark:bg-zinc-800 border border-zinc-300/60 dark:border-zinc-700 px-2.5 py-1 rounded-lg flex-row items-center">
+            <Calendar
+              size={12}
+              color={isDark ? '#a1a1aa' : '#71717a'}
+              weight="bold"
+            />
+            <Text className="text-[11px] font-sans-bold text-[#71717a] dark:text-zinc-300 ml-1.5">
               {data.todayName} • Descanso
             </Text>
           </View>
 
           <View className="w-10 h-10 rounded-xl bg-zinc-200/70 dark:bg-zinc-800 items-center justify-center">
-            <CalendarBlank
+            <Barbell
               size={20}
               color={isDark ? '#a1a1aa' : '#71717a'}
               weight="bold"
@@ -173,8 +179,9 @@ export function TodayWorkoutHeroCard() {
       className="bg-[#f8f9fa] dark:bg-zinc-900 p-4 rounded-2xl mb-5 border border-[#59C83A]/40"
     >
       <View className="flex-row items-center justify-between mb-2.5">
-        <View className="bg-[#59C83A]/10 px-2.5 py-1 rounded-full border border-[#59C83A]/30">
-          <Text className="text-[10px] font-sans-bold text-[#59C83A] uppercase tracking-wider">
+        <View className="bg-[#59C83A]/15 border border-[#59C83A]/30 px-2.5 py-1 rounded-lg flex-row items-center">
+          <Calendar size={12} color="#59C83A" weight="bold" />
+          <Text className="text-[11px] font-sans-bold text-[#59C83A] ml-1.5">
             Treino de Hoje • {data.todayName}
           </Text>
         </View>
@@ -194,7 +201,7 @@ export function TodayWorkoutHeroCard() {
                 key={item.id}
                 onPress={() => setSelectedIndex(idx)}
                 activeOpacity={0.8}
-                className={`px-3 py-1 rounded-full border ${
+                className={`px-3 py-1 rounded-lg border ${
                   isSelected
                     ? 'bg-[#59C83A] border-[#59C83A]'
                     : 'bg-white dark:bg-zinc-800 border-[#e2dfe1] dark:border-zinc-700'
