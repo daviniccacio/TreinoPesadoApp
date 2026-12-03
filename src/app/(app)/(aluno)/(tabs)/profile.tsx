@@ -1,8 +1,8 @@
 // ============================================================================
 // DOCUMENTAÇÃO: TELA DE PERFIL DO ALUNO COM MODAL DE DADOS E VÍNCULO RPC
 // ============================================================================
-// Inclui gerenciamento de perfil, estatísticas, vínculo com personal via RPC,
-// notificações, modal de informações pessoais, exclusão de conta e suporte a temas.
+// Inclui gerenciamento de perfil, estatísticas, vínculo e desvinculação de
+// personal trainer, notificações, edição de dados e exclusão de conta.
 // ============================================================================
 
 import React, { useState, useCallback } from 'react';
@@ -26,6 +26,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   User,
   UserPlus,
+  UserMinus,
   Moon,
   Sun,
   SignOut,
@@ -61,6 +62,7 @@ interface StudentProfileData {
   email: string;
   phone: string;
   birthDate: string;
+  personalId: string | null;
   personalName: string | null;
   totalWorkoutsCompleted: number;
   totalWorkoutMinutes: number;
@@ -100,22 +102,14 @@ function maskPhone(value: string): string {
     .replace(/(-\d{4})\d+?$/, '$1');
 }
 
-// ============================================================================
-// DOCUMENTAÇÃO: MÁSCARA AUTOMÁTICA DE CÓDIGO DE CONVITE (PERS-XXXX)
-// ============================================================================
-// Remove caracteres inválidos, força caixa alta e adiciona hífen após 4 letras.
-// ============================================================================
-
+/** Máscara automática de código de convite (PERS-XXXX) */
 function maskInviteCode(value: string): string {
-  // 1. Remove qualquer caractere que não seja letra ou número e converte para maiúsculo
   const cleanValue = value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
 
-  // 2. Se tiver 4 ou menos caracteres, retorna apenas o texto limpo
   if (cleanValue.length <= 4) {
     return cleanValue;
   }
 
-  // 3. Se tiver mais de 4 caracteres, formata como XXXX-XXXX (máximo 8 caracteres alfanuméricos)
   return `${cleanValue.slice(0, 4)}-${cleanValue.slice(4, 8)}`;
 }
 
@@ -177,7 +171,6 @@ async function fetchStudentProfileData(): Promise<StudentProfileData> {
 
   if (authError || !user) throw new Error('Usuário não autenticado ou sessão expirada.');
 
-  // Consulta relacional: Traz o perfil e o nome do personal vinculado em uma única busca
   const { data: profile, error: profileError } = await supabase
     .from('profiles')
     .select(`
@@ -235,6 +228,7 @@ async function fetchStudentProfileData(): Promise<StudentProfileData> {
     email: user.email || '',
     phone: profile?.phone ? sanitizeInput(profile.phone) : '',
     birthDate: profile?.birth_date || '',
+    personalId: profile?.personal_id ?? null,
     personalName,
     totalWorkoutsCompleted,
     totalWorkoutMinutes: totalWorkoutSeconds,
@@ -245,20 +239,15 @@ async function fetchStudentProfileData(): Promise<StudentProfileData> {
 async function linkStudentToPersonalByCode(inviteCode: string): Promise<string> {
   const cleanCode = sanitizeInput(inviteCode).trim().toUpperCase();
 
-  console.log('--------------------------------------------------');
-  console.log('🟢 [VÍNCULO] 1. Código de convite enviado:', cleanCode);
-
   const { data: personalName, error } = await supabase.rpc(
     'link_student_to_personal',
     { p_invite_code: cleanCode }
   );
 
   if (error) {
-    console.log('🔴 [VÍNCULO] 2. Erro RPC retornado:', error.message);
     throw new Error(error.message || 'Código inválido. Nenhum Personal Trainer foi encontrado.');
   }
 
-  console.log('🟢 [VÍNCULO] 3. Sucesso! Personal vinculado:', personalName);
   return (personalName as string) || 'Personal Trainer';
 }
 
@@ -286,8 +275,9 @@ export function PrivacyPolicyButton({
       <View className="flex-row items-center gap-3">
         <ShieldCheck size={20} color="#59C83A" weight="bold" />
         <Text
-          className={`font-outfit text-sm ${activeIsDark ? 'text-white' : 'text-[#1b1b1d]'
-            }`}
+          className={`font-outfit text-sm ${
+            activeIsDark ? 'text-white' : 'text-[#1b1b1d]'
+          }`}
         >
           Política de Privacidade
         </Text>
@@ -334,7 +324,7 @@ export default function StudentProfileScreen() {
     confirmText: 'Entendi',
     cancelText: 'Cancelar',
     showCancelButton: true,
-    onConfirm: () => { },
+    onConfirm: () => {},
   });
 
   function showAlertModal({
@@ -476,16 +466,17 @@ export default function StudentProfileScreen() {
     queryClient.setQueryData(['user-unread-notifications-status'], false);
   }
 
-  // MUTAÇÃO DE VÍNCULO COM GERENCIAMENTO DE MODAIS
+  // MUTAÇÃO DE VÍNCULO COM PERSONAL
   const linkMutation = useMutation({
     mutationFn: linkStudentToPersonalByCode,
     onSuccess: (personalName) => {
-      console.log('🎉 [VÍNCULO] Mutação concluída com sucesso!');
       setIsLinkModalOpen(false);
       setInviteCodeInput('');
 
       queryClient.invalidateQueries({ queryKey: ['student-profile-data'] });
       queryClient.invalidateQueries({ queryKey: ['student-home-data'] });
+      queryClient.invalidateQueries({ queryKey: ['student-workouts'] });
+      queryClient.invalidateQueries({ queryKey: ['today-workout-hero'] });
 
       setTimeout(() => {
         showAlertModal({
@@ -497,7 +488,6 @@ export default function StudentProfileScreen() {
       }, 200);
     },
     onError: (err: any) => {
-      console.log('🚨 [VÍNCULO] Erro na mutação:', err.message);
       setIsLinkModalOpen(false);
 
       setTimeout(() => {
@@ -510,6 +500,76 @@ export default function StudentProfileScreen() {
       }, 200);
     },
   });
+
+  // MUTAÇÃO PARA DESVINCULAR PERSONAL E REMOVER FICHAS PRESCRITAS
+  const unlinkMutation = useMutation({
+    mutationFn: async () => {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) throw new Error('Sessão expirada. Faça login novamente.');
+
+      // Remove fichas prescritas pelo Personal anterior (preserva custom_workouts e workout_logs)
+      try {
+        const { data: studentPlans } = await supabase
+          .from('workout_plans')
+          .select('id')
+          .eq('student_id', user.id);
+
+        if (studentPlans && studentPlans.length > 0) {
+          const planIds = studentPlans.map((p) => p.id);
+          await supabase.from('plan_exercises').delete().in('plan_id', planIds);
+          await supabase.from('workout_plans').delete().eq('student_id', user.id);
+        }
+      } catch (cleanErr) {
+        console.warn('Aviso ao limpar fichas prescritas:', cleanErr);
+      }
+
+      // Remove o vínculo no perfil do aluno (também aciona a trigger do banco, se ativa)
+      const { error } = await supabase
+        .from('profiles')
+        .update({ personal_id: null })
+        .eq('id', user.id);
+
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['student-profile-data'] });
+      queryClient.invalidateQueries({ queryKey: ['student-home-data'] });
+      queryClient.invalidateQueries({ queryKey: ['student-workouts'] });
+      queryClient.invalidateQueries({ queryKey: ['today-workout-hero'] });
+
+      showAlertModal({
+        title: 'Vínculo Encerrado',
+        message:
+          'Você foi desvinculado do Personal Trainer e as fichas prescritas foram removidas. Seus treinos personalizados e histórico permanecem salvos.',
+        type: 'success',
+        showCancelButton: false,
+      });
+    },
+    onError: (err: any) => {
+      showAlertModal({
+        title: 'Erro ao Desvincular',
+        message: err.message || 'Não foi possível encerrar o vínculo no momento.',
+        type: 'danger',
+        showCancelButton: false,
+      });
+    },
+  });
+
+  function handleUnlinkPersonal() {
+    const labelName = profile?.personalName || 'seu Personal Trainer';
+    showAlertModal({
+      title: 'Desvincular Personal',
+      message: `Tem certeza de que deseja encerrar o vínculo com ${labelName}? As fichas prescritas por ele serão removidas da sua conta.`,
+      type: 'danger',
+      confirmText: 'Desvincular',
+      cancelText: 'Cancelar',
+      showCancelButton: true,
+      onConfirm: () => unlinkMutation.mutate(),
+    });
+  }
 
   const deleteAccountMutation = useMutation({
     mutationFn: async () => {
@@ -592,7 +652,9 @@ export default function StudentProfileScreen() {
   // EXTRAÇÃO SEGURA DOS DADOS DO PERFIL
   const fullName = profile?.fullName ?? 'Atleta';
   const email = profile?.email ?? '';
+  const personalId = profile?.personalId ?? null;
   const personalName = profile?.personalName ?? null;
+  const hasLinkedPersonal = Boolean(personalId || personalName);
   const totalWorkoutsCompleted = profile?.totalWorkoutsCompleted ?? 0;
   const totalWorkoutMinutes = profile?.totalWorkoutMinutes ?? 0;
 
@@ -605,12 +667,14 @@ export default function StudentProfileScreen() {
       <MotiView
         from={{ opacity: 0, translateY: -8 }}
         animate={{ opacity: 1, translateY: 0 }}
-        className={`py-4 flex-row justify-between items-center border-b ${isDark ? 'border-zinc-800' : 'border-[#e2dfe1]'
-          }`}
+        className={`py-4 flex-row justify-between items-center border-b ${
+          isDark ? 'border-zinc-800' : 'border-[#e2dfe1]'
+        }`}
       >
         <Text
-          className={`text-xl font-outfit-extrabold ${isDark ? 'text-white' : 'text-[#1b1b1d]'
-            }`}
+          className={`text-xl font-outfit-extrabold ${
+            isDark ? 'text-white' : 'text-[#1b1b1d]'
+          }`}
         >
           Meu Perfil
         </Text>
@@ -630,14 +694,16 @@ export default function StudentProfileScreen() {
           >
             <WarningCircle size={48} color="#ef4444" />
             <Text
-              className={`text-base font-outfit-bold mt-3 text-center ${isDark ? 'text-white' : 'text-[#1b1b1d]'
-                }`}
+              className={`text-base font-outfit-bold mt-3 text-center ${
+                isDark ? 'text-white' : 'text-[#1b1b1d]'
+              }`}
             >
               Não foi possível carregar seu perfil
             </Text>
             <Text
-              className={`text-xs font-sans-medium text-center mt-1 mb-5 ${isDark ? 'text-zinc-400' : 'text-[#71717a]'
-                }`}
+              className={`text-xs font-sans-medium text-center mt-1 mb-5 ${
+                isDark ? 'text-zinc-400' : 'text-[#71717a]'
+              }`}
             >
               {(error as Error)?.message || 'Ocorreu um problema ao conectar com os serviços.'}
             </Text>
@@ -663,8 +729,8 @@ export default function StudentProfileScreen() {
               onRefresh={async () => {
                 await refetch();
               }}
-              colors={['#59C83A']} // Cor do spinner no Android
-              tintColor="#59C83A"  // Cor do spinner no iOS
+              colors={['#59C83A']}
+              tintColor="#59C83A"
             />
           }
         >
@@ -682,21 +748,25 @@ export default function StudentProfileScreen() {
             </View>
 
             <Text
-              className={`text-2xl font-outfit-extrabold text-center ${isDark ? 'text-white' : 'text-[#1b1b1d]'
-                }`}
+              className={`text-2xl font-outfit-extrabold text-center ${
+                isDark ? 'text-white' : 'text-[#1b1b1d]'
+              }`}
             >
               {fullName}
             </Text>
             <Text
-              className={`text-sm font-sans-medium mt-0.5 ${isDark ? 'text-zinc-400' : 'text-[#414755]'
-                }`}
+              className={`text-sm font-sans-medium mt-0.5 ${
+                isDark ? 'text-zinc-400' : 'text-[#414755]'
+              }`}
             >
               {email}
             </Text>
 
             <View className="mt-2 bg-[#59C83A]/10 border border-[#59C83A]/30 px-3 py-1 rounded-full flex-row items-center">
               <Text className="text-xs font-sans-bold text-[#59C83A]">
-                {personalName ? `Personal: ${personalName}` : 'Sem Personal Vinculado'}
+                {hasLinkedPersonal
+                  ? `Personal: ${personalName || 'Personal Trainer'}`
+                  : 'Sem Personal Vinculado'}
               </Text>
             </View>
           </MotiView>
@@ -705,8 +775,9 @@ export default function StudentProfileScreen() {
           <TouchableOpacity
             onPress={handleOpenInfoModal}
             activeOpacity={0.7}
-            className={`p-4 rounded-2xl mb-5 border flex-row items-center justify-between ${isDark ? 'bg-zinc-900 border-zinc-800' : 'bg-white border-[#e2dfe1]'
-              }`}
+            className={`p-4 rounded-2xl mb-5 border flex-row items-center justify-between ${
+              isDark ? 'bg-zinc-900 border-zinc-800' : 'bg-white border-[#e2dfe1]'
+            }`}
           >
             <View className="flex-row items-center gap-3">
               <View className="w-10 h-10 rounded-xl bg-[#59C83A]/10 items-center justify-center border border-[#59C83A]/30">
@@ -714,14 +785,16 @@ export default function StudentProfileScreen() {
               </View>
               <View>
                 <Text
-                  className={`font-outfit text-base ${isDark ? 'text-white' : 'text-[#1b1b1d]'
-                    }`}
+                  className={`font-outfit text-base ${
+                    isDark ? 'text-white' : 'text-[#1b1b1d]'
+                  }`}
                 >
                   Informações Pessoais
                 </Text>
                 <Text
-                  className={`text-xs font-sans-medium ${isDark ? 'text-zinc-400' : 'text-[#71717a]'
-                    }`}
+                  className={`text-xs font-sans-medium ${
+                    isDark ? 'text-zinc-400' : 'text-[#71717a]'
+                  }`}
                 >
                   Toque para ver ou editar seus dados
                 </Text>
@@ -736,39 +809,48 @@ export default function StudentProfileScreen() {
             animate={{ opacity: 1, translateY: 0 }}
           >
             <Text
-              className={`text-lg font-outfit mb-3 ${isDark ? 'text-white' : 'text-[#1b1b1d]'
-                }`}
+              className={`text-lg font-outfit mb-3 ${
+                isDark ? 'text-white' : 'text-[#1b1b1d]'
+              }`}
             >
               Instrutor
             </Text>
 
             <View
-              className={`rounded-2xl overflow-hidden mb-5 border ${isDark
+              className={`rounded-2xl overflow-hidden mb-5 border ${
+                isDark
                   ? 'bg-zinc-900 border-zinc-800'
                   : 'bg-white border-[#e2dfe1]'
-                }`}
+              }`}
             >
               <TouchableOpacity
                 onPress={() => setIsLinkModalOpen(true)}
-                className="flex-row items-center justify-between p-4"
+                className={`flex-row items-center justify-between p-4 ${
+                  hasLinkedPersonal
+                    ? `border-b ${isDark ? 'border-zinc-800' : 'border-[#e2dfe1]'}`
+                    : ''
+                }`}
                 activeOpacity={0.7}
               >
-                <View className="flex-row items-center gap-3">
+                <View className="flex-row items-center gap-3 flex-1 mr-2">
                   <View className="w-9 h-9 rounded-xl bg-[#59C83A]/10 items-center justify-center border border-[#59C83A]/30">
                     <UserPlus size={20} color="#59C83A" weight="bold" />
                   </View>
-                  <View>
+                  <View className="flex-1">
                     <Text
-                      className={`font-outfit text-sm ${isDark ? 'text-white' : 'text-[#1b1b1d]'
-                        }`}
+                      className={`font-outfit text-sm ${
+                        isDark ? 'text-white' : 'text-[#1b1b1d]'
+                      }`}
                     >
                       Conectar com meu Personal
                     </Text>
                     <Text
-                      className={`text-xs font-sans-medium ${isDark ? 'text-zinc-400' : 'text-[#71717a]'
-                        }`}
+                      className={`text-xs font-sans-medium ${
+                        isDark ? 'text-zinc-400' : 'text-[#71717a]'
+                      }`}
+                      numberOfLines={1}
                     >
-                      {personalName
+                      {hasLinkedPersonal
                         ? 'Trocar ou redefinir seu instrutor'
                         : 'Inserir código de acesso do personal'}
                     </Text>
@@ -776,6 +858,43 @@ export default function StudentProfileScreen() {
                 </View>
                 <CaretRight size={18} color={isDark ? '#a1a1aa' : '#414755'} />
               </TouchableOpacity>
+
+              {/* BOTÃO DESVINCULAR PERSONAL (EXIBIDO QUANDO HÁ VÍNCULO ATIVO) */}
+              {hasLinkedPersonal && (
+                <TouchableOpacity
+                  onPress={handleUnlinkPersonal}
+                  disabled={unlinkMutation.isPending}
+                  className="flex-row items-center justify-between p-4"
+                  activeOpacity={0.7}
+                >
+                  <View className="flex-row items-center gap-3 flex-1 mr-2">
+                    <View className="w-9 h-9 rounded-xl bg-red-500/10 items-center justify-center border border-red-500/20">
+                      <UserMinus size={20} color="#ef4444" weight="bold" />
+                    </View>
+                    <View className="flex-1">
+                      <Text className="font-outfit text-sm text-red-500">
+                        Desvincular Personal
+                      </Text>
+                      <Text
+                        className={`text-xs font-sans-medium ${
+                          isDark ? 'text-zinc-400' : 'text-[#71717a]'
+                        }`}
+                        numberOfLines={1}
+                      >
+                        {personalName
+                          ? `Encerrar vínculo com ${personalName}`
+                          : 'Encerrar vínculo atual'}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {unlinkMutation.isPending ? (
+                    <ActivityIndicator size="small" color="#ef4444" />
+                  ) : (
+                    <CaretRight size={18} color="#ef4444" />
+                  )}
+                </TouchableOpacity>
+              )}
             </View>
           </MotiView>
 
@@ -786,46 +905,52 @@ export default function StudentProfileScreen() {
             className="flex-row justify-between mb-6"
           >
             <View
-              className={`w-[48%] p-4 rounded-2xl border items-center ${isDark
+              className={`w-[48%] p-4 rounded-2xl border items-center ${
+                isDark
                   ? 'bg-zinc-900 border-zinc-800'
                   : 'bg-white border-[#e2dfe1]'
-                }`}
+              }`}
             >
               <View className="w-10 h-10 rounded-xl bg-[#59C83A]/10 items-center justify-center mb-2 border border-[#59C83A]/30">
                 <Barbell size={22} color="#59C83A" weight="bold" />
               </View>
               <Text
-                className={`text-xs font-sans-bold ${isDark ? 'text-zinc-400' : 'text-[#71717a]'
-                  }`}
+                className={`text-xs font-sans-bold ${
+                  isDark ? 'text-zinc-400' : 'text-[#71717a]'
+                }`}
               >
                 Treinos Realizados
               </Text>
               <Text
-                className={`text-xl font-outfit-extrabold mt-0.5 ${isDark ? 'text-white' : 'text-[#1b1b1d]'
-                  }`}
+                className={`text-xl font-outfit-extrabold mt-0.5 ${
+                  isDark ? 'text-white' : 'text-[#1b1b1d]'
+                }`}
               >
                 {totalWorkoutsCompleted}
               </Text>
             </View>
 
             <View
-              className={`w-[48%] p-4 rounded-2xl border items-center ${isDark
+              className={`w-[48%] p-4 rounded-2xl border items-center ${
+                isDark
                   ? 'bg-zinc-900 border-zinc-800'
                   : 'bg-white border-[#e2dfe1]'
-                }`}
+              }`}
             >
               <View className="w-10 h-10 rounded-xl bg-[#59C83A]/10 items-center justify-center mb-2 border border-[#59C83A]/30">
                 <Timer size={22} color="#59C83A" weight="bold" />
               </View>
               <Text
-                className={`text-xs font-sans-bold ${isDark ? 'text-zinc-400' : 'text-[#71717a]'
-                  }`}
+                className={`text-xs font-sans-bold ${
+                  isDark ? 'text-zinc-400' : 'text-[#71717a]'
+                }`}
               >
                 Tempo de Treino
               </Text>
               <Text
-                className={`text-xl font-outfit-extrabold mt-0.5 ${isDark ? 'text-white' : 'text-[#1b1b1d]'
-                  }`}
+                className={`text-xl font-outfit-extrabold mt-0.5 ${
+                  isDark ? 'text-white' : 'text-[#1b1b1d]'
+                }`}
               >
                 {formatWorkoutTime(totalWorkoutMinutes)}
               </Text>
@@ -838,31 +963,35 @@ export default function StudentProfileScreen() {
             animate={{ opacity: 1, translateY: 0 }}
           >
             <Text
-              className={`text-lg font-outfit mb-3 ${isDark ? 'text-white' : 'text-[#1b1b1d]'
-                }`}
+              className={`text-lg font-outfit mb-3 ${
+                isDark ? 'text-white' : 'text-[#1b1b1d]'
+              }`}
             >
               Aparência
             </Text>
 
             <View
-              className={`rounded-2xl p-2 mb-6 border flex-row ${isDark
+              className={`rounded-2xl p-2 mb-6 border flex-row ${
+                isDark
                   ? 'bg-zinc-900 border-zinc-800'
                   : 'bg-white border-[#e2dfe1]'
-                }`}
+              }`}
             >
               <TouchableOpacity
                 onPress={() => {
                   if (isDark) toggleTheme();
                 }}
-                className={`flex-1 py-3 rounded-xl flex-row items-center justify-center gap-1.5 ${!isDark
+                className={`flex-1 py-3 rounded-xl flex-row items-center justify-center gap-1.5 ${
+                  !isDark
                     ? 'bg-[#f8f9fa] border border-[#e2dfe1]'
                     : 'bg-transparent'
-                  }`}
+                }`}
               >
                 <Sun size={16} color={!isDark ? '#59C83A' : '#9ca3af'} weight="bold" />
                 <Text
-                  className={`font-sans-bold text-xs ${!isDark ? 'text-[#59C83A]' : 'text-zinc-400'
-                    }`}
+                  className={`font-sans-bold text-xs ${
+                    !isDark ? 'text-[#59C83A]' : 'text-zinc-400'
+                  }`}
                 >
                   Claro
                 </Text>
@@ -872,15 +1001,17 @@ export default function StudentProfileScreen() {
                 onPress={() => {
                   if (!isDark) toggleTheme();
                 }}
-                className={`flex-1 py-3 rounded-xl flex-row items-center justify-center gap-1.5 ${isDark
+                className={`flex-1 py-3 rounded-xl flex-row items-center justify-center gap-1.5 ${
+                  isDark
                     ? 'bg-zinc-800 border border-zinc-700'
                     : 'bg-transparent'
-                  }`}
+                }`}
               >
                 <Moon size={16} color={isDark ? '#59C83A' : '#9ca3af'} weight="bold" />
                 <Text
-                  className={`font-sans-bold text-xs ${isDark ? 'text-[#59C83A]' : 'text-[#71717a]'
-                    }`}
+                  className={`font-sans-bold text-xs ${
+                    isDark ? 'text-[#59C83A]' : 'text-[#71717a]'
+                  }`}
                 >
                   Escuro
                 </Text>
@@ -894,23 +1025,26 @@ export default function StudentProfileScreen() {
             animate={{ opacity: 1, translateY: 0 }}
           >
             <Text
-              className={`text-lg font-outfit mb-3 ${isDark ? 'text-white' : 'text-[#1b1b1d]'
-                }`}
+              className={`text-lg font-outfit mb-3 ${
+                isDark ? 'text-white' : 'text-[#1b1b1d]'
+              }`}
             >
               Configurações
             </Text>
 
             <View
-              className={`rounded-2xl overflow-hidden mb-6 border ${isDark
+              className={`rounded-2xl overflow-hidden mb-6 border ${
+                isDark
                   ? 'bg-zinc-900 border-zinc-800'
                   : 'bg-white border-[#e2dfe1]'
-                }`}
+              }`}
             >
               {/* NOTIFICAÇÕES */}
               <TouchableOpacity
                 onPress={handleOpenNotifications}
-                className={`flex-row items-center justify-between p-4 border-b ${isDark ? 'border-zinc-800' : 'border-[#e2dfe1]'
-                  }`}
+                className={`flex-row items-center justify-between p-4 border-b ${
+                  isDark ? 'border-zinc-800' : 'border-[#e2dfe1]'
+                }`}
                 activeOpacity={0.7}
               >
                 <View className="flex-row items-center gap-3">
@@ -928,12 +1062,13 @@ export default function StudentProfileScreen() {
 
                   <View className="flex-row items-center">
                     <Text
-                      className={`font-outfit ${hasUnreadNotifications
+                      className={`font-outfit ${
+                        hasUnreadNotifications
                           ? 'text-[#59C83A] font-bold'
                           : isDark
                             ? 'text-white'
                             : 'text-[#1b1b1d]'
-                        }`}
+                      }`}
                     >
                       Notificações
                     </Text>
@@ -1020,18 +1155,20 @@ export default function StudentProfileScreen() {
                 behavior={Platform.OS === 'ios' ? 'padding' : undefined}
               >
                 <View
-                  className={`rounded-t-3xl p-6 border-t ${isDark
+                  className={`rounded-t-3xl p-6 border-t ${
+                    isDark
                       ? 'bg-zinc-900 border-zinc-800'
                       : 'bg-white border-[#e2dfe1]'
-                    }`}
+                  }`}
                   style={{ paddingBottom: safeModalBottomPadding }}
                 >
                   <View className="flex-row items-center justify-between mb-5 pb-3 border-b border-[#e2dfe1] dark:border-zinc-800">
                     <View className="flex-row items-center gap-2">
                       <ShieldCheck size={22} color="#59C83A" weight="bold" />
                       <Text
-                        className={`text-lg font-outfit-extrabold ${isDark ? 'text-white' : 'text-[#1b1b1d]'
-                          }`}
+                        className={`text-lg font-outfit-extrabold ${
+                          isDark ? 'text-white' : 'text-[#1b1b1d]'
+                        }`}
                       >
                         Informações Pessoais
                       </Text>
@@ -1054,8 +1191,9 @@ export default function StudentProfileScreen() {
                         <User size={18} color="#59C83A" weight="bold" />
                       </View>
                       <TextInput
-                        className={`flex-1 text-sm font-sans-medium ${isDark ? 'text-white' : 'text-[#1b1b1d]'
-                          }`}
+                        className={`flex-1 text-sm font-sans-medium ${
+                          isDark ? 'text-white' : 'text-[#1b1b1d]'
+                        }`}
                         value={editName}
                         onChangeText={setEditName}
                         placeholder="Seu nome"
@@ -1078,8 +1216,9 @@ export default function StudentProfileScreen() {
                         />
                       </View>
                       <Text
-                        className={`flex-1 text-sm font-sans-medium ${isDark ? 'text-zinc-300' : 'text-zinc-700'
-                          }`}
+                        className={`flex-1 text-sm font-sans-medium ${
+                          isDark ? 'text-zinc-300' : 'text-zinc-700'
+                        }`}
                       >
                         {profile?.email || ''}
                       </Text>
@@ -1096,8 +1235,9 @@ export default function StudentProfileScreen() {
                         <Phone size={18} color="#59C83A" weight="bold" />
                       </View>
                       <TextInput
-                        className={`flex-1 text-sm font-sans-medium ${isDark ? 'text-white' : 'text-[#1b1b1d]'
-                          }`}
+                        className={`flex-1 text-sm font-sans-medium ${
+                          isDark ? 'text-white' : 'text-[#1b1b1d]'
+                        }`}
                         value={editPhone}
                         onChangeText={(val) => setEditPhone(maskPhone(val))}
                         placeholder="(99) 99999-9999"
@@ -1122,8 +1262,9 @@ export default function StudentProfileScreen() {
                         />
                       </View>
                       <Text
-                        className={`flex-1 text-sm font-sans-medium ${isDark ? 'text-zinc-300' : 'text-zinc-700'
-                          }`}
+                        className={`flex-1 text-sm font-sans-medium ${
+                          isDark ? 'text-zinc-300' : 'text-zinc-700'
+                        }`}
                       >
                         {formatISOToDate(profile?.birthDate)}
                       </Text>
@@ -1164,26 +1305,29 @@ export default function StudentProfileScreen() {
             >
               <View
                 style={{ paddingBottom: safeModalBottomPadding }}
-                className={`rounded-t-3xl p-6 border-t ${isDark
+                className={`rounded-t-3xl p-6 border-t ${
+                  isDark
                     ? 'bg-zinc-900 border-zinc-800'
                     : 'bg-white border-[#e2dfe1]'
-                  }`}
+                }`}
               >
                 <ScrollView
                   showsVerticalScrollIndicator={false}
                   keyboardShouldPersistTaps="handled"
                 >
                   <View
-                    className={`flex-row items-center justify-between mb-4 pb-3 border-b ${isDark ? 'border-zinc-800' : 'border-[#e2dfe1]'
-                      }`}
+                    className={`flex-row items-center justify-between mb-4 pb-3 border-b ${
+                      isDark ? 'border-zinc-800' : 'border-[#e2dfe1]'
+                    }`}
                   >
                     <View className="flex-row items-center gap-2">
                       <View className="w-9 h-9 rounded-xl bg-[#59C83A]/10 items-center justify-center border border-[#59C83A]/30">
                         <Key size={20} color="#59C83A" weight="bold" />
                       </View>
                       <Text
-                        className={`text-lg font-outfit-extrabold ${isDark ? 'text-white' : 'text-[#1b1b1d]'
-                          }`}
+                        className={`text-lg font-outfit-extrabold ${
+                          isDark ? 'text-white' : 'text-[#1b1b1d]'
+                        }`}
                       >
                         Código do Personal
                       </Text>
@@ -1191,25 +1335,28 @@ export default function StudentProfileScreen() {
 
                     <TouchableOpacity
                       onPress={() => setIsLinkModalOpen(false)}
-                      className={`w-8 h-8 rounded-full items-center justify-center ${isDark ? 'bg-zinc-800' : 'bg-zinc-100'
-                        }`}
+                      className={`w-8 h-8 rounded-full items-center justify-center ${
+                        isDark ? 'bg-zinc-800' : 'bg-zinc-100'
+                      }`}
                     >
                       <X size={18} color={isDark ? '#ffffff' : '#1b1b1d'} />
                     </TouchableOpacity>
                   </View>
 
                   <Text
-                    className={`text-xs font-sans-medium mb-4 leading-5 ${isDark ? 'text-zinc-400' : 'text-[#71717a]'
-                      }`}
+                    className={`text-xs font-sans-medium mb-4 leading-5 ${
+                      isDark ? 'text-zinc-400' : 'text-[#71717a]'
+                    }`}
                   >
                     Peça o código exclusivo de convite ao seu Personal Trainer para permitir a prescrição de suas fichas.
                   </Text>
 
                   <TextInput
-                    className={`border rounded-2xl px-4 py-3.5 text-lg font-outfit-extrabold tracking-widest uppercase mb-5 text-center ${isDark
+                    className={`border rounded-2xl px-4 py-3.5 text-lg font-outfit-extrabold tracking-widest uppercase mb-5 text-center ${
+                      isDark
                         ? 'bg-zinc-950 border-zinc-800 text-white'
                         : 'bg-[#f8f9fa] border-[#e2dfe1] text-[#1b1b1d]'
-                      }`}
+                    }`}
                     placeholder="PERS-XXXX"
                     placeholderTextColor={isDark ? '#71717a' : '#a09da1'}
                     value={inviteCodeInput}
