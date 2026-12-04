@@ -129,6 +129,19 @@ function WorkoutExecutionSkeleton() {
   );
 }
 
+/**
+ * Higieniza o campo de repetições preservando hífens e barras (ex: "10-12", "8/10/12")
+ */
+function sanitizeReps(rawReps: unknown): string {
+  if (rawReps === null || rawReps === undefined) return "10";
+  const cleaned = String(rawReps)
+    .replace(/<[^>]*>?/gm, "")
+    .replace(/\s*reps?\s*$/i, "")
+    .replace(/[^a-zA-Z0-9À-ÿ\s\-\/.,+]/g, "")
+    .trim();
+  return cleaned || "10";
+}
+
 async function fetchWorkoutExecutionData(
   id?: string,
   type?: string
@@ -159,7 +172,7 @@ async function fetchWorkoutExecutionData(
       exercise_id: item.exercise_id,
       name: sanitizeInput(item.exercises?.name || "Exercício"),
       sets: sanitizeInput(String(item.sets || 3)),
-      reps: sanitizeInput(String(item.reps || 10)),
+      reps: sanitizeReps(item.reps),
       notes: item.weight ? sanitizeInput(`Carga: ${item.weight}`) : null,
     }));
 
@@ -194,7 +207,7 @@ async function fetchWorkoutExecutionData(
       exercise_id: item.exercise_id,
       name: sanitizeInput(item.name || "Exercício"),
       sets: sanitizeInput(String(item.sets || 3)),
-      reps: sanitizeInput(String(item.reps || 10)),
+      reps: sanitizeReps(item.reps),
       notes: item.notes ? sanitizeInput(item.notes) : null,
     }));
 
@@ -206,7 +219,7 @@ async function fetchWorkoutExecutionData(
 }
 
 export default function ExecuteWorkoutScreen() {
-  // 🟢 IMPEDE QUE A TELA DO CELULAR APAGUE DURANTE O TREINO
+  // IMPEDE QUE A TELA DO CELULAR APAGUE DURANTE O TREINO
   useKeepAwake();
 
   const router = useRouter();
@@ -223,7 +236,7 @@ export default function ExecuteWorkoutScreen() {
 
   const startTimeRef = useRef<number | null>(null);
   const accumulatedSecondsRef = useRef<number>(0);
-  const appState = useRef<AppStateStatus>((AppState.currentState as AppStateStatus) || 'active');
+  const appState = useRef<AppStateStatus>((AppState.currentState as AppStateStatus) || "active");
 
   // --- CONTROLE DE SÉRIES E EXERCÍCIOS CONCLUÍDOS ---
   const [completedSets, setCompletedSets] = useState<Set<string>>(new Set());
@@ -263,7 +276,7 @@ export default function ExecuteWorkoutScreen() {
     confirmText: "Entendi",
     cancelText: "Cancelar",
     showCancelButton: false,
-    onConfirm: () => { },
+    onConfirm: () => {},
   });
 
   const workoutTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -303,7 +316,10 @@ export default function ExecuteWorkoutScreen() {
   const workoutName = workoutData?.workoutName || "Treino";
   const exercises = workoutData?.exercises || [];
 
-  // 🟢 RECALCULA O TEMPO DE TREINO COM BASE NO RELÓGIO NATIVO
+  const hasWorkoutStarted =
+    elapsedSeconds > 0 || !isTimerPaused || completedSets.size > 0;
+
+  // RECALCULA O TEMPO DE TREINO COM BASE NO RELÓGIO NATIVO
   const updateElapsedSeconds = useCallback(() => {
     if (!isTimerPaused && startTimeRef.current !== null) {
       const now = Date.now();
@@ -312,7 +328,7 @@ export default function ExecuteWorkoutScreen() {
     }
   }, [isTimerPaused]);
 
-  // 🟢 RECALCULA O TEMPO DE DESCANSO LOCAL AO VOLTAR DO BACKGROUND
+  // RECALCULA O TEMPO DE DESCANSO LOCAL AO VOLTAR DO BACKGROUND
   const updateRestSeconds = useCallback(() => {
     if (isResting && restEndTime !== null) {
       const now = Date.now();
@@ -326,12 +342,12 @@ export default function ExecuteWorkoutScreen() {
     }
   }, [isResting, restEndTime]);
 
-  // 🟢 MONITOR DE BACKGROUND / FOREGROUND DO APP
+  // MONITOR DE BACKGROUND / FOREGROUND DO APP
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (nextAppState: AppStateStatus) => {
+    const subscription = AppState.addEventListener("change", (nextAppState: AppStateStatus) => {
       if (
         appState.current.match(/inactive|background/) &&
-        nextAppState === 'active'
+        nextAppState === "active"
       ) {
         updateElapsedSeconds();
         updateRestSeconds();
@@ -344,7 +360,7 @@ export default function ExecuteWorkoutScreen() {
     };
   }, [updateElapsedSeconds, updateRestSeconds]);
 
-  // 🟢 LOOP DO CRONÔMETRO DE TREINO
+  // LOOP DO CRONÔMETRO DE TREINO
   useEffect(() => {
     if (!isLoading && !isTimerPaused) {
       if (startTimeRef.current === null) {
@@ -366,7 +382,7 @@ export default function ExecuteWorkoutScreen() {
     };
   }, [isLoading, isTimerPaused, updateElapsedSeconds]);
 
-  // 🟢 LOOP DO CRONÔMETRO DE DESCANSO LOCAL
+  // LOOP DO CRONÔMETRO DE DESCANSO LOCAL
   useEffect(() => {
     let restInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -627,10 +643,6 @@ export default function ExecuteWorkoutScreen() {
   // UTILITÁRIOS DE FORMATAÇÃO DE TEMPO
   // ============================================================================
 
-  /**
-   * Formata os segundos em formato digital contínuo de Horas, Minutos e Segundos (HH:MM:SS)
-   * Exemplo: 00:45:12 (45 min e 12 seg) | 01:15:30 (1 hora, 15 min e 30 seg)
-   */
   function formatTime(seconds: number): string {
     const hrs = Math.floor(seconds / 3600);
     const mins = Math.floor((seconds % 3600) / 60);
@@ -640,21 +652,18 @@ export default function ExecuteWorkoutScreen() {
     return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
   }
 
-  /**
-   * Formata os segundos em texto amigável de Resumo de Tempo em Horas e Minutos
-   * Exemplo: 1h 15min | 45min | 0min
-   */
-  function formatDurationSummary(seconds: number): string {
-    const hrs = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-
-    if (hrs > 0) {
-      return `${hrs}h ${mins}min`;
-    }
-    return `${mins}min`;
-  }
-
   function handleFinishWorkout() {
+    if (!hasWorkoutStarted) {
+      showAlertModal({
+        title: "Treino não iniciado",
+        message:
+          "Clique em Iniciar no cronômetro ou marque pelo menos uma série antes de finalizar o treino.",
+        type: "info",
+        showCancelButton: false,
+      });
+      return;
+    }
+
     finishWorkoutMutation.mutate(elapsedSeconds);
   }
 
@@ -666,9 +675,10 @@ export default function ExecuteWorkoutScreen() {
   });
 
   const safeTopPadding = Math.max(insets?.top || 0, 16);
-  const safeBottomPadding = Platform.OS === 'android'
-    ? Math.max(insets?.bottom || 0, 24) + 20
-    : Math.max(insets?.bottom || 0, 16) + 12;
+  const safeBottomPadding =
+    Platform.OS === "android"
+      ? Math.max(insets?.bottom || 0, 24) + 20
+      : Math.max(insets?.bottom || 0, 16) + 12;
 
   return (
     <View
@@ -702,15 +712,35 @@ export default function ExecuteWorkoutScreen() {
 
             <TouchableOpacity
               onPress={handleFinishThrottled}
-              disabled={finishWorkoutMutation.isPending}
-              className="bg-[#59C83A] px-3.5 py-2 rounded-xl flex-row items-center shadow-sm"
+              disabled={!hasWorkoutStarted || finishWorkoutMutation.isPending}
+              className={`px-3.5 py-2 rounded-xl flex-row items-center shadow-sm ${
+                !hasWorkoutStarted
+                  ? "bg-zinc-200 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 opacity-60"
+                  : "bg-[#59C83A]"
+              }`}
             >
               {finishWorkoutMutation.isPending ? (
                 <ActivityIndicator size="small" color="#FFFFFF" />
               ) : (
                 <>
-                  <CheckCircle size={18} color="#FFFFFF" weight="bold" />
-                  <Text className="text-white font-sans-bold ml-1 text-xs">
+                  <CheckCircle
+                    size={18}
+                    color={
+                      !hasWorkoutStarted
+                        ? isDark
+                          ? "#71717A"
+                          : "#A1A1AA"
+                        : "#FFFFFF"
+                    }
+                    weight="bold"
+                  />
+                  <Text
+                    className={`font-sans-bold ml-1 text-xs ${
+                      !hasWorkoutStarted
+                        ? "text-zinc-400 dark:text-zinc-500"
+                        : "text-white"
+                    }`}
+                  >
                     Finalizar
                   </Text>
                 </>
@@ -809,17 +839,19 @@ export default function ExecuteWorkoutScreen() {
                     translateY: 0,
                   }}
                   transition={{ type: "spring", damping: 22, stiffness: 150 } as any}
-                  className={`p-4 rounded-2xl mb-4 border ${isExerciseDone
-                    ? "bg-zinc-100/70 dark:bg-zinc-900/40 border-dashed border-zinc-300 dark:border-zinc-800"
-                    : "bg-[#f8f9fa] dark:bg-zinc-900 border-[#e2dfe1] dark:border-zinc-800"
-                    }`}
+                  className={`p-4 rounded-2xl mb-4 border ${
+                    isExerciseDone
+                      ? "bg-zinc-100/70 dark:bg-zinc-900/40 border-dashed border-zinc-300 dark:border-zinc-800"
+                      : "bg-[#f8f9fa] dark:bg-zinc-900 border-[#e2dfe1] dark:border-zinc-800"
+                  }`}
                 >
                   <View className="flex-row items-center justify-between mb-2">
                     <Text
-                      className={`text-base font-outfit flex-1 mr-2 ${isExerciseDone
-                        ? "text-[#71717a] dark:text-zinc-500 line-through"
-                        : "text-[#1b1b1d] dark:text-white"
-                        }`}
+                      className={`text-base font-outfit flex-1 mr-2 ${
+                        isExerciseDone
+                          ? "text-[#71717a] dark:text-zinc-500 line-through"
+                          : "text-[#1b1b1d] dark:text-white"
+                      }`}
                     >
                       {originalIndex}. {exercise.name}
                     </Text>
@@ -837,10 +869,11 @@ export default function ExecuteWorkoutScreen() {
 
                       <TouchableOpacity
                         onPress={() => toggleExerciseCompletion(exercise.id, totalSetsCount)}
-                        className={`px-2.5 py-1 rounded-lg flex-row items-center border ${isExerciseDone
-                          ? "bg-[#59C83A] border-[#59C83A]"
-                          : "bg-zinc-200 dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700"
-                          }`}
+                        className={`px-2.5 py-1 rounded-lg flex-row items-center border ${
+                          isExerciseDone
+                            ? "bg-[#59C83A] border-[#59C83A]"
+                            : "bg-zinc-200 dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700"
+                        }`}
                       >
                         <CheckCircle
                           size={14}
@@ -848,8 +881,9 @@ export default function ExecuteWorkoutScreen() {
                           weight="bold"
                         />
                         <Text
-                          className={`text-[11px] font-sans-bold ml-1 ${isExerciseDone ? "text-white" : "text-[#71717a] dark:text-zinc-400"
-                            }`}
+                          className={`text-[11px] font-sans-bold ml-1 ${
+                            isExerciseDone ? "text-white" : "text-[#71717a] dark:text-zinc-400"
+                          }`}
                         >
                           {isExerciseDone ? "Concluído" : "Finalizar"}
                         </Text>
@@ -859,7 +893,7 @@ export default function ExecuteWorkoutScreen() {
 
                   {exercise.notes ? (
                     <Text className="text-xs text-[#71717a] dark:text-zinc-400 mb-3 font-sans-medium">
-                      💬 {exercise.notes}
+                      {exercise.notes}
                     </Text>
                   ) : null}
 
@@ -874,15 +908,17 @@ export default function ExecuteWorkoutScreen() {
                           key={setIndex}
                           activeOpacity={0.8}
                           onPress={() => toggleSetCompletion(exercise.id, setIndex, totalSetsCount)}
-                          className={`p-3 rounded-xl border flex-row items-center justify-between ${isDone
-                            ? "bg-[#59C83A]/10 border-[#59C83A]"
-                            : "bg-white dark:bg-zinc-950 border-[#e2dfe1] dark:border-zinc-800"
-                            }`}
+                          className={`p-3 rounded-xl border flex-row items-center justify-between ${
+                            isDone
+                              ? "bg-[#59C83A]/10 border-[#59C83A]"
+                              : "bg-white dark:bg-zinc-950 border-[#e2dfe1] dark:border-zinc-800"
+                          }`}
                         >
                           <View className="flex-row items-center">
                             <View
-                              className={`w-6 h-6 rounded-lg items-center justify-center mr-3 ${isDone ? "bg-[#59C83A]" : "bg-zinc-200 dark:bg-zinc-800"
-                                }`}
+                              className={`w-6 h-6 rounded-lg items-center justify-center mr-3 ${
+                                isDone ? "bg-[#59C83A]" : "bg-zinc-200 dark:bg-zinc-800"
+                              }`}
                             >
                               {isDone ? (
                                 <Check size={14} color="#FFFFFF" weight="bold" />
@@ -893,18 +929,20 @@ export default function ExecuteWorkoutScreen() {
                               )}
                             </View>
                             <Text
-                              className={`text-xs font-sans-bold ${isDone
-                                ? "text-[#59C83A] line-through"
-                                : "text-[#1b1b1d] dark:text-white"
-                                }`}
+                              className={`text-xs font-sans-bold ${
+                                isDone
+                                  ? "text-[#59C83A] line-through"
+                                  : "text-[#1b1b1d] dark:text-white"
+                              }`}
                             >
                               Série {setIndex + 1}
                             </Text>
                           </View>
 
                           <Text
-                            className={`text-xs font-sans-bold ${isDone ? "text-[#59C83A]" : "text-[#71717a] dark:text-zinc-400"
-                              }`}
+                            className={`text-xs font-sans-bold ${
+                              isDone ? "text-[#59C83A]" : "text-[#71717a] dark:text-zinc-400"
+                            }`}
                           >
                             {exercise.reps} reps
                           </Text>
