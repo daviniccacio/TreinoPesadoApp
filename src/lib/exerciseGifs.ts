@@ -14,15 +14,22 @@ const BUCKET_NAME = 'exercises';
 const FALLBACK_GIF_URL =
   'https://images.unsplash.com/photo-1517838277536-f5f99be501cd?w=500&auto=format&fit=crop';
 
+// Cache em memória para evitar reprocessamento e logs repetidos a cada renderização
+const gifUrlCache = new Map<string, { uri: string }>();
+let hasWarnedMissingKey = false;
+
 /**
  * Converte a chave do exercício em um objeto { uri: string } compatível com o expo-image
- * 
+ *
  * @param gifKey - Chave do exercício vinda do banco de dados (ex: 'rosca_direta_na_corda')
  */
 export function getExerciseGif(gifKey?: string): { uri: string } {
   // 1. Se a chave for nula ou vazia, retorna o fallback
-  if (!gifKey) {
-    console.log('⚠️ [GIF Loader] Nenhuma gifKey informada. Usando imagem de fallback.');
+  if (!gifKey || !gifKey.trim()) {
+    if (__DEV__ && !hasWarnedMissingKey) {
+      hasWarnedMissingKey = true;
+      console.log('⚠️ [GIF Loader] Nenhuma gifKey informada. Usando imagem de fallback.');
+    }
     return { uri: FALLBACK_GIF_URL };
   }
 
@@ -34,20 +41,34 @@ export function getExerciseGif(gifKey?: string): { uri: string } {
     formattedKey = `${formattedKey}.gif`;
   }
 
+  // 4. Se já foi resolvido nesta sessão, retorna direto do cache sem repetir o log
+  const cached = gifUrlCache.get(formattedKey);
+  if (cached) {
+    return cached;
+  }
+
   try {
-    // 4. Gera a URL pública do bucket 'exercises'
+    // 5. Gera a URL pública do bucket 'exercises'
     const { data } = supabase.storage
       .from(BUCKET_NAME)
       .getPublicUrl(formattedKey);
 
     if (data?.publicUrl) {
-      console.log(`✅ [GIF Loader] URL gerada para: ${formattedKey}`);
-      return { uri: data.publicUrl };
+      const result = { uri: data.publicUrl };
+      gifUrlCache.set(formattedKey, result);
+
+      if (__DEV__) {
+        console.log(`✅ [GIF Loader] URL gerada para: ${formattedKey}`);
+      }
+
+      return result;
     }
 
     return { uri: FALLBACK_GIF_URL };
   } catch (error) {
-    console.log('❌ [GIF Loader] Erro ao construir URL:', error);
+    if (__DEV__) {
+      console.log('❌ [GIF Loader] Erro ao construir URL:', error);
+    }
     return { uri: FALLBACK_GIF_URL };
   }
 }

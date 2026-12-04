@@ -64,7 +64,9 @@ async function fetchExerciseDetail(exerciseId: string): Promise<ExerciseDetail> 
     .single();
 
   if (error) {
-    console.error('Erro ao buscar detalhe do exercício:', error.message);
+    if (__DEV__) {
+      console.error('Erro ao buscar detalhe do exercício:', error.message);
+    }
     throw new Error(error.message);
   }
 
@@ -90,6 +92,7 @@ export default function PersonalExerciseDetailScreen() {
   const isDark = colorScheme === 'dark';
 
   const [isGifLoading, setIsGifLoading] = useState<boolean>(true);
+  const [hasGifError, setHasGifError] = useState<boolean>(false);
 
   const {
     data: exercise,
@@ -192,7 +195,7 @@ export default function PersonalExerciseDetailScreen() {
             transition={{ type: 'spring', damping: 22, stiffness: 150, delay: 40 } as any}
             className="w-full h-72 bg-[#fffffffc] dark:bg-[#fffffffc] rounded-3xl overflow-hidden mb-6 items-center justify-center p-2 border border-[#e2dfe1] dark:border-zinc-800 relative"
           >
-            {isGifLoading && (
+            {isGifLoading && !hasGifError && (
               <View className="absolute inset-0 justify-center items-center bg-[#f8f9fa] dark:bg-zinc-900 z-10">
                 <ActivityIndicator size="large" color="#59C83A" />
                 <Text className="text-xs text-[#71717a] dark:text-zinc-400 mt-2 font-sans-medium">
@@ -201,18 +204,34 @@ export default function PersonalExerciseDetailScreen() {
               </View>
             )}
 
-            <Image
-              source={getExerciseGif(exercise.gif_key)}
-              style={{ width: '100%', height: '100%', borderRadius: 16 }}
-              contentFit="contain"
-              autoplay={true}
-              transition={200}
-              onLoadStart={() => setIsGifLoading(true)}
-              onLoad={() => setIsGifLoading(false)}
-              onError={(error) => {
-                console.log('Erro detalhado do GIF:', JSON.stringify(error, null, 2));
-              }}
-            />
+            {hasGifError ? (
+              <View className="flex-1 justify-center items-center px-4">
+                <WarningCircle size={32} color="#71717a" />
+                <Text className="text-xs text-[#71717a] font-sans-bold mt-2 text-center">
+                  Demonstração indisponível
+                </Text>
+              </View>
+            ) : (
+              <Image
+                source={getExerciseGif(exercise.gif_key)}
+                style={{ width: '100%', height: '100%', borderRadius: 16 }}
+                contentFit="contain"
+                autoplay={true}
+                transition={200}
+                onLoadStart={() => {
+                  setHasGifError(false);
+                  setIsGifLoading(true);
+                }}
+                onLoad={() => setIsGifLoading(false)}
+                onError={(error) => {
+                  setIsGifLoading(false);
+                  setHasGifError(true);
+                  if (__DEV__) {
+                    console.log('Erro detalhado do GIF:', JSON.stringify(error, null, 2));
+                  }
+                }}
+              />
+            )}
           </MotiView>
 
           {/* INSTRUÇÕES TÉCNICAS ANIMADAS */}

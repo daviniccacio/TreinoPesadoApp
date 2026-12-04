@@ -35,7 +35,6 @@ async function savePushTokenWithRetry(
         .eq('id', userId);
 
       if (!error) {
-        console.log('[Push Notifications] Token salvo com sucesso:', token);
         return;
       }
 
@@ -121,7 +120,6 @@ export async function clearPushTokenOnSignOut(userId: string): Promise<void> {
       .from('profiles')
       .update({ push_token: null })
       .eq('id', userId);
-    console.log('[Push Notifications] Token removido do perfil no logout.');
   } catch (error) {
     console.error('Erro ao limpar push_token no logout:', error);
   }
@@ -164,7 +162,6 @@ export async function sendExpoPushNotification(
     });
 
     const result = await response.json();
-    console.log('📬 [Expo Push API Resposta]:', result);
   } catch (error) {
     console.error('Erro ao enviar Push via fetch:', error);
   }
@@ -286,7 +283,6 @@ export async function notifyPersonalOnWorkoutCompletion({
 
     // Se o aluno não tiver personal vinculado, encerra
     if (!studentProfile.personal_id) {
-      console.log('[Push Personal] O aluno não possui Personal Trainer vinculado.');
       return;
     }
 
@@ -323,7 +319,6 @@ export async function notifyPersonalOnWorkoutCompletion({
     }
 
     // 4. Dispara a notificação Push exclusivamente para o token do Personal
-    console.log(`[Push Personal] Enviando notificação para o Personal (${personalId})...`);
     await sendExpoPushNotification([personalProfile.push_token], title, message);
   } catch (error) {
     console.error('Erro em notifyPersonalOnWorkoutCompletion:', error);

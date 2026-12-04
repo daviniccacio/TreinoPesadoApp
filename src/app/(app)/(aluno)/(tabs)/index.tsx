@@ -87,10 +87,6 @@ async function fetchStudentHomeData(): Promise<StudentHomeData> {
       .eq("id", user.id)
       .maybeSingle();
 
-    if (error) {
-      console.log("Erro ao buscar perfil do aluno:", error.message);
-    }
-
     if (profile?.full_name && profile.full_name.trim() !== "") {
       const cleanFullName = sanitizeInput(profile.full_name).trim();
       userName = cleanFullName.split(" ")[0] || "Atleta";

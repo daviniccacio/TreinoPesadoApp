@@ -23,14 +23,6 @@ export async function fetchWorkoutHistorySafe(
 ): Promise<WorkoutLog[]> {
   const cleanTerm = sanitizeInput(rawSearchTerm);
 
-  // 🟢 LOGS DE AUDITORIA DE ENTRADA NO TERMINAL
-  console.log('--------------------------------------------------');
-  console.log('📡 [RPC REQUISIÇÃO]: Executando buscar_historico_treinos');
-  console.log('🔑 Parâmetro p_student_id:', studentId);
-  console.log('🔍 Parâmetro p_filtro:', JSON.stringify(cleanTerm));
-  console.log('🌐 Supabase URL:', process.env.EXPO_PUBLIC_SUPABASE_URL);
-  console.log('--------------------------------------------------');
-
   const { data, error } = await supabase.rpc('buscar_historico_treinos', {
     p_student_id: studentId,
     p_filtro: cleanTerm,
@@ -47,10 +39,6 @@ export async function fetchWorkoutHistorySafe(
     console.error('--------------------------------------------------');
     throw new Error(`[RPC Error]: ${error.message}`);
   }
-
-  console.log('--------------------------------------------------');
-  console.log('✅ [RESPOSTA RPC SUCESSO]:', data?.length ?? 0, 'registros retornados.');
-  console.log('--------------------------------------------------');
 
   return (data as WorkoutLog[]) || [];
 }

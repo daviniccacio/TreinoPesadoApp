@@ -190,10 +190,6 @@ async function fetchStudentProfileData(): Promise<StudentProfileData> {
     .eq('id', user.id)
     .maybeSingle();
 
-  if (profileError) {
-    console.log('Erro ao carregar perfil:', profileError.message);
-  }
-
   let fullName = profile?.full_name ? sanitizeInput(profile.full_name.trim()) : 'Atleta';
   if (fullName === 'Atleta' && user.email) {
     fullName = user.email.split('@')[0];
@@ -214,10 +210,6 @@ async function fetchStudentProfileData(): Promise<StudentProfileData> {
       .select('duration_seconds')
       .or(`student_id.eq.${user.id},user_id.eq.${user.id}`);
 
-    if (logsError) {
-      console.log('Aviso ao consultar workout_logs:', logsError.message);
-    }
-
     if (logsData && logsData.length > 0) {
       totalWorkoutsCompleted = logsData.length;
       totalWorkoutSeconds = logsData.reduce((acc, item) => {
@@ -225,8 +217,7 @@ async function fetchStudentProfileData(): Promise<StudentProfileData> {
       }, 0);
     }
   } catch (err) {
-    console.log('Erro ao calcular resumo dos treinos:', err);
-  }
+    console.warn('Erro ao calcular estatísticas de treino:', err);}
 
   return {
     fullName,

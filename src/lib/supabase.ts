@@ -79,15 +79,6 @@ const LargeSecureStoreAdapter = {
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
 
-// 🟢 LOG DE AUDITORIA DE AMBIENTE AO INICIAR O APP
-if (__DEV__) {
-  const isDevDatabase = supabaseUrl.includes('dev') || !supabaseUrl.includes('qubfxyvvkpybqivxnfpq');
-  console.log('--------------------------------------------------');
-  console.log(`🔌 [SUPABASE AMBIENTE]: ${isDevDatabase ? '🟢 DESENVOLVIMENTO / TESTES' : '🔴 PRODUÇÃO'}`);
-  console.log(`🌐 URL: ${supabaseUrl}`);
-  console.log('--------------------------------------------------');
-}
-
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     storage: LargeSecureStoreAdapter,

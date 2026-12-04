@@ -130,25 +130,9 @@ function RootLayoutContent() {
 
   // ESCUTA ATIVA DE NOTIFICAÇÕES (RECEBIMENTO E CLIQUE)
   useEffect(() => {
-    const notificationListener = Notifications.addNotificationReceivedListener(
-      (notification) => {
-        console.log(
-          '🔔 [PUSH RECEBIDO EM PRIMEIRO PLANO]:',
-          notification.request.content.title,
-          '-',
-          notification.request.content.body
-        );
-      }
-    );
+    const notificationListener = Notifications.addNotificationReceivedListener(() => {});
 
-    const responseListener = Notifications.addNotificationResponseReceivedListener(
-      (response) => {
-        console.log(
-          '👆 [USUÁRIO CLICOU NA NOTIFICAÇÃO]:',
-          response.notification.request.content.data
-        );
-      }
-    );
+    const responseListener = Notifications.addNotificationResponseReceivedListener(() => {});
 
     return () => {
       notificationListener.remove();
@@ -165,15 +149,8 @@ function RootLayoutContent() {
         } = await supabase.auth.getSession();
 
         if (cachedSession) {
-          console.log('--------------------------------------------------');
-          console.log('🔥 [BOOT DO APP] SESSÃO LOCAL RECUPERADA!');
-          console.log('👤 USUÁRIO LOGADO:', cachedSession.user.email);
-          console.log('--------------------------------------------------');
           setSession(cachedSession);
         } else {
-          console.log('--------------------------------------------------');
-          console.log('🔒 [BOOT DO APP] NENHUMA SESSÃO LOCAL ENCONTRADA');
-          console.log('--------------------------------------------------');
           setSession(null);
         }
       } catch (err) {
@@ -188,8 +165,6 @@ function RootLayoutContent() {
     // Escuta alterações na autenticação (Login, Logout, Refresh, Recovery)
     const { data: authListener } = supabase.auth.onAuthStateChange(
       async (event, currentSession) => {
-        console.log('🔄 [AUTH EVENT]:', event, '| Usuário:', currentSession?.user?.email ?? 'Sem sessão');
-
         queryClient.clear();
 
         if (event === 'PASSWORD_RECOVERY') {
