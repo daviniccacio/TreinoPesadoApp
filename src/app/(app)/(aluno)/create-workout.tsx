@@ -51,9 +51,16 @@ const DAYS_OF_WEEK = [
   "Quarta",
   "Quinta",
   "Sexta",
-  "Sábado",
-  "Domingo",
 ];
+
+const DAY_SHORT_LABELS: Record<string, string> = {
+  Livre: "Livre",
+  Segunda: "Seg",
+  Terça: "Ter",
+  Quarta: "Qua",
+  Quinta: "Qui",
+  Sexta: "Sex",
+};
 
 function CreateWorkoutSkeleton() {
   return (
@@ -200,7 +207,7 @@ export default function CreateOrEditWorkoutScreen() {
     confirmText: "Entendi",
     cancelText: "Cancelar",
     showCancelButton: false,
-    onConfirm: () => {},
+    onConfirm: () => { },
   });
 
   function showAlertModal({
@@ -318,7 +325,7 @@ export default function CreateOrEditWorkoutScreen() {
             const daysArray = data.day_of_week
               .split(",")
               .map((d: string) => d.trim())
-              .filter(Boolean);
+              .filter((d: string) => DAYS_OF_WEEK.includes(d));
             setSelectedDays(daysArray.length > 0 ? daysArray : ["Livre"]);
           } else {
             setSelectedDays(["Livre"]);
@@ -456,11 +463,10 @@ export default function CreateOrEditWorkoutScreen() {
 
       return (
         <View
-          className={`p-3.5 rounded-2xl border mb-2.5 overflow-hidden ${
-            isAdded
-              ? "bg-[#59C83A]/10 border-[#59C83A]"
-              : "bg-[#f8f9fa] dark:bg-zinc-950 border-[#e2dfe1] dark:border-zinc-800"
-          }`}
+          className={`p-3.5 rounded-2xl border mb-2.5 overflow-hidden ${isAdded
+            ? "bg-[#59C83A]/10 border-[#59C83A]"
+            : "bg-[#f8f9fa] dark:bg-zinc-950 border-[#e2dfe1] dark:border-zinc-800"
+            }`}
         >
           <TouchableOpacity
             onPress={() => handleSelectExercise(item)}
@@ -757,36 +763,31 @@ export default function CreateOrEditWorkoutScreen() {
             </View>
 
             {/* INTERFACE DE COMPONENTES CHIP (MULTI-SELEÇÃO) */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 8 }}
-              className="mb-6"
-            >
+            {/* INTERFACE DE COMPONENTES CHIP EM LINHA ÚNICA */}
+            <View className="flex-row items-center gap-1.5 mb-6">
               {DAYS_OF_WEEK.map((day) => {
                 const isActive = selectedDays.includes(day);
                 return (
                   <TouchableOpacity
                     key={day}
                     onPress={() => handleToggleDay(day)}
-                    className={`px-4 py-2 rounded-xl border flex-row items-center gap-1.5 ${
-                      isActive
+                    activeOpacity={0.7}
+                    className={`flex-1 py-2.5 rounded-xl border items-center justify-center ${isActive
                         ? "bg-[#59C83A] border-[#59C83A]"
                         : "bg-[#f8f9fa] dark:bg-zinc-900 border-[#e2dfe1] dark:border-zinc-800"
-                    }`}
-                  >
-                    {isActive && <Check size={14} color="#FFFFFF" weight="bold" />}
-                    <Text
-                      className={`text-xs font-sans-bold ${
-                        isActive ? "text-white" : "text-[#71717a] dark:text-zinc-400"
                       }`}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      className={`text-xs font-sans-bold ${isActive ? "text-white" : "text-[#71717a] dark:text-zinc-400"
+                        }`}
                     >
-                      {day}
+                      {DAY_SHORT_LABELS[day] || day}
                     </Text>
                   </TouchableOpacity>
                 );
               })}
-            </ScrollView>
+            </View>
           </MotiView>
 
           <MotiView
@@ -923,17 +924,37 @@ export default function CreateOrEditWorkoutScreen() {
           >
             <TouchableOpacity
               onPress={handleSaveWorkout}
-              disabled={isSaving}
-              className="bg-[#59C83A] p-4 rounded-2xl flex-row items-center justify-center mt-4 shadow-sm"
+              disabled={isSaving || selectedExercises.length === 0}
+              className={`p-4 rounded-2xl flex-row items-center justify-center mt-4 ${
+                selectedExercises.length === 0
+                  ? "bg-[#e2dfe1] dark:bg-zinc-800"
+                  : "bg-[#59C83A] shadow-sm"
+              }`}
               activeOpacity={0.8}
             >
               {isSaving ? (
                 <ActivityIndicator color="#FFFFFF" size="small" />
               ) : (
                 <>
-                  <Check size={20} color="#FFFFFF" weight="bold" />
-                  <Text className="text-white font-outfit text-base ml-2">
-                    {isEditing ? "Salvar Alterações" : "Concluir e Criar Treino"}
+                  <Check
+                    size={20}
+                    color={
+                      selectedExercises.length === 0
+                        ? isDark
+                          ? "#71717a"
+                          : "#a1a1aa"
+                        : "#FFFFFF"
+                    }
+                    weight="bold"
+                  />
+                  <Text
+                    className={`font-outfit text-base ml-2 ${
+                      selectedExercises.length === 0
+                        ? "text-[#a1a1aa] dark:text-zinc-500"
+                        : "text-white"
+                    }`}
+                  >
+                    {isEditing ? "Salvar Alterações" : "Criar Treino"}
                   </Text>
                 </>
               )}
@@ -1001,18 +1022,16 @@ export default function CreateOrEditWorkoutScreen() {
                         <TouchableOpacity
                           key={cat}
                           onPress={() => setSelectedCategory(cat)}
-                          className={`px-3.5 py-1.5 rounded-xl border ${
-                            isActive
-                              ? "bg-[#59C83A] border-[#59C83A]"
-                              : "bg-[#f8f9fa] dark:bg-zinc-950 border-[#e2dfe1] dark:border-zinc-800"
-                          }`}
+                          className={`px-3.5 py-1.5 rounded-xl border ${isActive
+                            ? "bg-[#59C83A] border-[#59C83A]"
+                            : "bg-[#f8f9fa] dark:bg-zinc-950 border-[#e2dfe1] dark:border-zinc-800"
+                            }`}
                         >
                           <Text
-                            className={`text-xs font-sans-bold ${
-                              isActive
-                                ? "text-white"
-                                : "text-[#71717a] dark:text-zinc-400"
-                            }`}
+                            className={`text-xs font-sans-bold ${isActive
+                              ? "text-white"
+                              : "text-[#71717a] dark:text-zinc-400"
+                              }`}
                           >
                             {displayLabel}
                           </Text>
