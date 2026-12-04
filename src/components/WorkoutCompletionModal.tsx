@@ -1,8 +1,9 @@
 // ============================================================================
-// DOCUMENTAÇÃO: MODAL DE CONCLUSÃO COM CONFETES NATIVOS IOS/ANDROID (V5)
+// DOCUMENTAÇÃO: MODAL DE CONCLUSÃO COM CONFETES NATIVOS IOS/ANDROID (V5 + STREAK)
 // ============================================================================
 // Utiliza a API Animated nativa do React Native (useNativeDriver) para garantir
-// que os confetes verdes funcionem perfeitamente dentro do Modal no iOS e Android.
+// que os confetes verdes funcionem perfeitamente dentro do Modal no iOS e Android,
+// exibindo também a ofensiva semanal (semanas seguidas + escudos) no card.
 // ============================================================================
 
 import React, { useRef, useState, useEffect, useMemo } from 'react';
@@ -24,9 +25,12 @@ import {
   X,
   Clock,
   Trophy,
+  Fire,
+  ShieldCheck,
 } from 'phosphor-react-native';
 import { captureRef } from 'react-native-view-shot';
 import * as Sharing from 'expo-sharing';
+import { StreakUpdateResult } from '@/services/streakService';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -35,6 +39,7 @@ interface WorkoutCompletionModalProps {
   onClose: () => void;
   workoutName: string;
   durationSeconds: number;
+  streakData?: StreakUpdateResult | null;
 }
 
 // Tons de verde da marca Treino Pesado para os confetes
@@ -46,7 +51,6 @@ const CONFETTI_COLORS = [
   '#A5D6A7',
 ];
 
-// Frases motivacionais dinâmicas
 // ============================================================================
 // LISTA EXPANDIDA DE FRASES MOTIVACIONAIS (50 OPÇÕES)
 // ============================================================================
@@ -193,15 +197,23 @@ export function WorkoutCompletionModal({
   onClose,
   workoutName,
   durationSeconds,
+  streakData,
 }: WorkoutCompletionModalProps) {
   const cardRef = useRef<React.ElementRef<typeof View>>(null);
   const [isSharing, setIsSharing] = useState(false);
 
-  // Seleciona uma frase motivacional aleatória
-  const [randomQuote] = useState(() => {
+  // Seleciona uma frase motivacional aleatória a cada abertura do modal
+  const [randomQuote, setRandomQuote] = useState(() => {
     const index = Math.floor(Math.random() * MOTIVATIONAL_QUOTES.length);
     return MOTIVATIONAL_QUOTES[index];
   });
+
+  useEffect(() => {
+    if (visible) {
+      const index = Math.floor(Math.random() * MOTIVATIONAL_QUOTES.length);
+      setRandomQuote(MOTIVATIONAL_QUOTES[index]);
+    }
+  }, [visible]);
 
   // Data atual formatada (ex: 31 de Out, 2026)
   const formattedDate = new Date().toLocaleDateString('pt-BR', {
@@ -295,13 +307,17 @@ export function WorkoutCompletionModal({
             <Text className="text-zinc-400 font-sans-bold text-[10px] uppercase tracking-widest mb-1 text-center">
               Treino Finalizado
             </Text>
-            <Text className="text-white font-outfit-extrabold text-2xl mb-5 text-center" numberOfLines={2}>
+            <Text className="text-white font-outfit-extrabold text-2xl mb-4 text-center" numberOfLines={2}>
               {workoutName}
             </Text>
 
             {/* 3. BLOCO DE TEMPO CENTRALIZADO */}
-            <View className="bg-zinc-900/90 p-5 rounded-2xl border border-zinc-800 mb-5 items-center justify-center">
-              <View className="flex-row items-center gap-1.5 mb-1.5">
+            <View
+              className={`bg-zinc-900/90 p-4 rounded-2xl border border-zinc-800 items-center justify-center ${
+                streakData ? 'mb-3' : 'mb-5'
+              }`}
+            >
+              <View className="flex-row items-center gap-1.5 mb-1">
                 <Clock size={18} color="#59C83A" weight="bold" />
                 <Text className="text-zinc-400 font-sans-bold text-xs uppercase tracking-wider">
                   Tempo de Treino
@@ -312,7 +328,40 @@ export function WorkoutCompletionModal({
               </Text>
             </View>
 
-            {/* 4. FRASE DE INCENTIVO */}
+            {/* 4. FAIXA DE OFENSIVA SEMANAL (STREAK + ESCUDO) */}
+            {streakData && (
+              <View className="bg-orange-500/10 border border-orange-500/30 p-3.5 rounded-2xl mb-4 flex-row items-center justify-between">
+                <View className="flex-row items-center gap-2.5 flex-1">
+                  <View className="w-9 h-9 rounded-xl bg-orange-500/20 items-center justify-center">
+                    <Fire size={20} color="#F97316" weight="fill" />
+                  </View>
+                  <View className="flex-1">
+                    <Text className="text-white font-outfit-extrabold text-sm">
+                      {streakData.currentStreakWeeks}{' '}
+                      {streakData.currentStreakWeeks === 1
+                        ? 'semana de ofensiva'
+                        : 'semanas de ofensiva'}
+                    </Text>
+                    <Text className="text-orange-300 font-sans-bold text-[11px]">
+                      {streakData.justEarnedShield
+                        ? '🛡️ Novo Escudo de Descanso ganho!'
+                        : streakData.justCompletedWeeklyGoal
+                          ? '🔥 Meta semanal batida!'
+                          : `Semana: ${streakData.workoutsThisWeek}/${streakData.weeklyGoal} treinos`}
+                    </Text>
+                  </View>
+                </View>
+
+                <View className="flex-row items-center bg-sky-500/15 px-2.5 py-1 rounded-xl border border-sky-500/30 gap-1">
+                  <ShieldCheck size={14} color="#38BDF8" weight="fill" />
+                  <Text className="text-sky-300 font-sans-bold text-xs">
+                    {streakData.restShields}
+                  </Text>
+                </View>
+              </View>
+            )}
+
+            {/* 5. FRASE DE INCENTIVO */}
             <View className="bg-[#59C83A]/10 p-3.5 rounded-xl border border-[#59C83A]/20">
               <Text className="text-[#59C83A] font-sans-medium text-xs text-center italic">
                 "{randomQuote}"

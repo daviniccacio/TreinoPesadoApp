@@ -47,6 +47,10 @@ import { CustomModal } from "@/components/CustomModal";
 import { notifyPersonalOnWorkoutCompletion } from "@/lib/notifications";
 import { Skeleton } from "@/components/SkeletonLoading";
 import { WorkoutCompletionModal } from "@/components/WorkoutCompletionModal";
+import {
+  registerWorkoutStreakProgress,
+  StreakUpdateResult,
+} from "@/services/streakService";
 
 interface ExerciseItem {
   id: string;
@@ -239,6 +243,7 @@ export default function ExecuteWorkoutScreen() {
 
   const [completionModalVisible, setCompletionModalVisible] = useState(false);
   const [finalWorkoutDuration, setFinalWorkoutDuration] = useState(0);
+  const [streakResult, setStreakResult] = useState<StreakUpdateResult | null>(null);
 
   // --- ESTADO DO MODAL PERSONALIZADO DE ALERTA ---
   const [modalConfig, setModalConfig] = useState<{
@@ -394,23 +399,28 @@ export default function ExecuteWorkoutScreen() {
 
       if (error) throw new Error(error.message);
 
-      // 2. Dispara a notificação Push EXCLUSIVAMENTE para o Personal do aluno
+      // 2. Atualiza a ofensiva semanal (Streak + Escudo de Descanso)
+      const updatedStreak = await registerWorkoutStreakProgress(user.id);
+
+      // 3. Dispara a notificação Push EXCLUSIVAMENTE para o Personal do aluno
       await notifyPersonalOnWorkoutCompletion({
         studentId: user.id,
         workoutTitle: workoutName,
       });
 
-      return duration;
+      return { duration, updatedStreak };
     },
-    onSuccess: (finalTime) => {
+    onSuccess: ({ duration, updatedStreak }) => {
       queryClient.invalidateQueries({ queryKey: ["workout-history"] });
       queryClient.invalidateQueries({ queryKey: ["student-profile-stats"] });
       queryClient.invalidateQueries({ queryKey: ["student-home-data"] });
+      queryClient.invalidateQueries({ queryKey: ["student-streak"] });
 
       resetWorkoutState();
 
       // Abre o modal de conquista ao finalizar
-      setFinalWorkoutDuration(finalTime);
+      setStreakResult(updatedStreak);
+      setFinalWorkoutDuration(duration);
       setCompletionModalVisible(true);
     },
     onError: (error: any) => {
@@ -1046,6 +1056,7 @@ export default function ExecuteWorkoutScreen() {
         onConfirm={modalConfig.onConfirm}
         onClose={() => setModalConfig((prev) => ({ ...prev, visible: false }))}
       />
+
       {/* MODAL DE CONCLUSÃO ESTILO STRAVA */}
       <WorkoutCompletionModal
         visible={completionModalVisible}
@@ -1055,9 +1066,8 @@ export default function ExecuteWorkoutScreen() {
         }}
         workoutName={workoutName}
         durationSeconds={finalWorkoutDuration}
+        streakData={streakResult}
       />
     </View>
-
-
   );
 }

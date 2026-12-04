@@ -1,8 +1,8 @@
 // ============================================================================
 // DOCUMENTAÇÃO: TELA INICIAL / HOME (ÁREA DO ALUNO) COM SKELETON
 // ============================================================================
-// Apresenta a saudação personalizada ao aluno, atalho rápido para criação de
-// treinos e a grade de grupos musculares com esqueletos visuais de carregamento.
+// Apresenta a saudação personalizada ao aluno, card de ofensiva semanal,
+// treino do dia e a grade de grupos musculares com esqueletos de carregamento.
 // ============================================================================
 
 import React from "react";
@@ -17,14 +17,15 @@ import {
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Plus, CaretRight } from "phosphor-react-native";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MotiView } from "moti";
 import { Image } from "expo-image";
 
 import { supabase } from "@/lib/supabase";
 import { sanitizeInput } from "@/lib/security"; // 🟢 Importação do módulo de sanitização
 import { Skeleton } from "@/components/SkeletonLoading";
-import { TodayWorkoutHeroCard } from '@/components/TodayWorkoutHeroCard';
+import { TodayWorkoutHeroCard } from "@/components/TodayWorkoutHeroCard";
+import { StreakBadgeCard } from "@/components/StreakBadgeCard";
 
 // --- TIPAGENS DE DADOS ---
 interface Category {
@@ -112,6 +113,7 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === "dark";
+  const queryClient = useQueryClient();
 
   const {
     data,
@@ -143,6 +145,8 @@ export default function HomeScreen() {
               refreshing={isRefetching}
               onRefresh={() => {
                 void refetch();
+                void queryClient.invalidateQueries({ queryKey: ["student-streak"] });
+                void queryClient.invalidateQueries({ queryKey: ["today-workout-hero"] });
               }}
               tintColor="#59C83A"
               colors={["#59C83A"]}
@@ -168,14 +172,18 @@ export default function HomeScreen() {
             </Text>
           </MotiView>
 
-          <TodayWorkoutHeroCard/>
+          {/* 3. CARD HERO TREINO DE HOJE */}
+          <TodayWorkoutHeroCard />
+          {/* 2. CARD DE OFENSIVA SEMANAL + ESCUDO DE DESCANSO */}
+          <StreakBadgeCard />
+
 
           {/* TÍTULO DA SEÇÃO */}
           <Text className="text-sm font-outfit text-[#1b1b1d] dark:text-white mb-3">
             Grupos Musculares
           </Text>
 
-          {/* 3. GRADE DE CATEGORIAS */}
+          {/* 4. GRADE DE CATEGORIAS */}
           <View className="flex-row flex-wrap justify-between">
             {categories.map((category, index) => (
               <MotiView
