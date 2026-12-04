@@ -30,7 +30,7 @@ import { MotiView } from 'moti';
 
 import { supabase } from '@/lib/supabase';
 import { Skeleton } from '@/components/SkeletonLoading';
-import { sanitizeInput } from '@/lib/security';
+import { matchesNormalizedText } from '@/utils/textNormalize';
 
 const CATEGORY_MAP: Record<string, string> = {
   gluteo: 'Glúteos',
@@ -64,7 +64,7 @@ interface Exercise {
 function normalizeCategoryId(rawId: string): string {
   if (!rawId) return '';
   const cleaned = rawId.toLowerCase().trim();
-  
+
   if (
     cleaned === 'pernas-posterior' ||
     cleaned === 'pernas_posterior' ||
@@ -130,7 +130,7 @@ export default function CategoryScreen() {
 
   const normalizedId = normalizeCategoryId(id || '');
 
-  // 🟢 VERIFICA SE A CATEGORIA ATUAL É CARDIO
+  // VERIFICA SE A CATEGORIA ATUAL É CARDIO
   const isCardioCategory = normalizedId === 'cardio';
 
   const {
@@ -150,10 +150,9 @@ export default function CategoryScreen() {
     return CATEGORY_MAP[normalizedId] || 'Categoria';
   }, [normalizedId]);
 
-  const filteredExercises = exercises.filter((item) => {
-    const cleanQuery = sanitizeInput(searchQuery).toLowerCase().trim();
-    return item.name.toLowerCase().includes(cleanQuery);
-  });
+  const filteredExercises = exercises.filter((item) =>
+    matchesNormalizedText(item.name, searchQuery)
+  );
 
   const safeTopPadding = Math.max(insets?.top || 0, 16);
 
@@ -184,7 +183,7 @@ export default function CategoryScreen() {
               {item.name}
             </Text>
 
-            {/* 🟢 RENDERIZAÇÃO CONDICIONAL NA LISTA */}
+            {/* RENDERIZAÇÃO CONDICIONAL NA LISTA */}
             {isCardioCategory ? (
               <View className="flex-row items-center">
                 <TimerIcon size={14} color="#59C83A" weight="bold" />
