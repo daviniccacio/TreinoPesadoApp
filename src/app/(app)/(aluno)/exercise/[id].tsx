@@ -2,7 +2,7 @@
 // DOCUMENTAÇÃO: TELA DE DETALHES DO EXERCÍCIO (COM RENDERIZAÇÃO CONDICIONAL CARDIO)
 // ============================================================================
 // Exibe o GIF demonstrativo do exercício, métricas de execução (séries, reps e carga
-// APENAS para musculação) e painel de timer/descanso adaptado para exercícios de Cardio.
+// APENAS para musculação) e painel de timer/descanso isolado por exercício.
 // ============================================================================
 
 import React, { useState, useEffect } from 'react';
@@ -50,6 +50,9 @@ export interface ExerciseDetail {
   gif_key?: string;
 }
 
+const DEFAULT_TIMER_SECONDS = 60; // 01:00
+const MAX_TIMER_SECONDS = 3600; // 60:00
+
 // ============================================================================
 // DICIONÁRIO DE CATEGORIAS PARA EXIBIÇÃO FORMATADA NA TAG DE GRUPO
 // ============================================================================
@@ -74,7 +77,7 @@ const CATEGORY_LABEL_MAP: Record<string, string> = {
 };
 
 /**
- * Sanitiza textos de repetições e carga mantendo hífens, barras e espaços (ex: "10-12")
+- Sanitiza textos de repetições e carga mantendo hífens, barras e espaços (ex: "10-12")
  */
 function sanitizeReps(input: string): string {
   if (!input) return '';
@@ -114,7 +117,7 @@ function ExerciseDetailSkeleton() {
 }
 
 /**
- * Busca os detalhes do exercício no Supabase com sanitização adequada
+- Busca os detalhes do exercício no Supabase com sanitização adequada
  */
 async function fetchExerciseDetail(exerciseId: string): Promise<ExerciseDetail> {
   if (!exerciseId) throw new Error('ID do exercício não fornecido');
@@ -135,7 +138,7 @@ async function fetchExerciseDetail(exerciseId: string): Promise<ExerciseDetail> 
     name: sanitizeInput(rawData.name || 'Exercício'),
     reps: sanitizeReps(String(rawData.reps || '')),
     weight: sanitizeReps(String(rawData.weight || '')),
-    category_id: rawCategory, // Mantém a chave bruta para comparação de regras
+    category_id: rawCategory,
   };
 }
 
@@ -148,12 +151,14 @@ export default function ExerciseDetailScreen() {
 
   const [isGifLoading, setIsGifLoading] = useState<boolean>(true);
   const [hasGifError, setHasGifError] = useState<boolean>(false);
+  const [draftSeconds, setDraftSeconds] = useState<number>(0);
 
   // Consumindo o Timer Global
   const {
     timeLeft,
     targetTime,
     isRunning,
+    exerciseId,
     startTimer,
     pauseTimer,
     resumeTimer,
@@ -169,9 +174,18 @@ export default function ExerciseDetailScreen() {
   });
 
   useEffect(() => {
+    setDraftSeconds(0);
+  }, [id]);
+
+  useEffect(() => {
     setIsGifLoading(true);
     setHasGifError(false);
   }, [exercise?.gif_key]);
+
+  // Verifica se o timer global ativo pertence exatamente a ESTE exercício
+  const isCurrentExerciseActive = Boolean(id && exerciseId === id && targetTime > 0);
+  const displayedTime = isCurrentExerciseActive ? timeLeft : draftSeconds;
+  const isCurrentExerciseRunning = isCurrentExerciseActive && isRunning;
 
   function formatDisplayTime(totalSeconds: number): string {
     const minutes = Math.floor(totalSeconds / 60);
@@ -179,16 +193,54 @@ export default function ExerciseDetailScreen() {
     return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
   }
 
-  function handleTogglePlayPause() {
-    if (isRunning) {
-      pauseTimer();
+  function handleAddThirtySeconds() {
+    if (isCurrentExerciseActive) {
+      addSeconds(30);
     } else {
-      if (timeLeft === 0 || timeLeft === targetTime) {
-        startTimer(targetTime, exercise?.name);
-      } else {
-        resumeTimer();
-      }
+      setDraftSeconds((prev) => Math.min(MAX_TIMER_SECONDS, prev + 30));
     }
+  }
+
+  function handleAdjustMinutes(amountInMinutes: number) {
+    if (isCurrentExerciseActive) {
+      adjustMinutes(amountInMinutes);
+    } else {
+      setDraftSeconds((prev) =>
+        Math.min(MAX_TIMER_SECONDS, Math.max(0, prev + amountInMinutes * 60))
+      );
+    }
+  }
+
+  function handleResetLocalOrGlobal() {
+    if (isCurrentExerciseActive) {
+      resetTimer();
+    } else {
+      setDraftSeconds(0);
+    }
+  }
+
+  function handleTogglePlayPause() {
+    if (isCurrentExerciseRunning) {
+      pauseTimer();
+      return;
+    }
+
+    // Se estiver pausado no meio da contagem deste exercício, continua de onde parou
+    if (isCurrentExerciseActive && timeLeft > 0 && timeLeft < targetTime) {
+      resumeTimer();
+      return;
+    }
+
+    // Inicia contagem (assumindo o timer global para este exercício)
+    const initialSeconds =
+      isCurrentExerciseActive && targetTime > 0
+        ? targetTime
+        : draftSeconds > 0
+          ? draftSeconds
+          : DEFAULT_TIMER_SECONDS;
+
+    startTimer(initialSeconds, exercise?.name, exercise?.id);
+    setDraftSeconds(0);
   }
 
   function handleGoBack() {
@@ -363,7 +415,7 @@ export default function ExerciseDetailScreen() {
               </View>
 
               <TouchableOpacity
-                onPress={() => addSeconds(30)}
+                onPress={handleAddThirtySeconds}
                 activeOpacity={0.7}
                 className="bg-[#59C83A]/15 border border-[#59C83A]/40 px-3 py-1.5 rounded-xl flex-row items-center"
               >
@@ -374,7 +426,7 @@ export default function ExerciseDetailScreen() {
 
             <View className="flex-row items-center justify-between my-2 px-2">
               <TouchableOpacity
-                onPress={() => adjustMinutes(-1)}
+                onPress={() => handleAdjustMinutes(-1)}
                 className="w-10 h-10 rounded-2xl bg-white dark:bg-zinc-950 items-center justify-center border border-[#e2dfe1] dark:border-zinc-800"
                 activeOpacity={0.7}
               >
@@ -383,15 +435,19 @@ export default function ExerciseDetailScreen() {
 
               <View className="items-center">
                 <Text className="text-4xl font-outfit-extrabold text-[#59C83A] tracking-wider">
-                  {formatDisplayTime(timeLeft)}
+                  {formatDisplayTime(displayedTime)}
                 </Text>
                 <Text className="text-[10px] font-sans-bold text-[#71717a] dark:text-zinc-400 mt-0.5 uppercase tracking-widest">
-                  {isRunning ? 'Em Contagem' : 'Pausado'}
+                  {isCurrentExerciseRunning
+                    ? 'Em Contagem'
+                    : isCurrentExerciseActive && timeLeft > 0
+                      ? 'Pausado'
+                      : 'Pronto'}
                 </Text>
               </View>
 
               <TouchableOpacity
-                onPress={() => adjustMinutes(1)}
+                onPress={() => handleAdjustMinutes(1)}
                 className="w-10 h-10 rounded-2xl bg-white dark:bg-zinc-950 items-center justify-center border border-[#e2dfe1] dark:border-zinc-800"
                 activeOpacity={0.7}
               >
@@ -401,7 +457,7 @@ export default function ExerciseDetailScreen() {
 
             <View className="flex-row gap-3 mt-4 pt-3 border-t border-[#e2dfe1] dark:border-zinc-800/80">
               <TouchableOpacity
-                onPress={resetTimer}
+                onPress={handleResetLocalOrGlobal}
                 activeOpacity={0.7}
                 className="flex-1 bg-white dark:bg-zinc-950 py-3 rounded-2xl flex-row items-center justify-center border border-[#e2dfe1] dark:border-zinc-800"
               >
@@ -414,7 +470,7 @@ export default function ExerciseDetailScreen() {
                 activeOpacity={0.8}
                 className="flex-1 bg-[#59C83A] py-3 rounded-2xl flex-row items-center justify-center shadow-sm"
               >
-                {isRunning ? (
+                {isCurrentExerciseRunning ? (
                   <>
                     <Pause size={18} color="#FFFFFF" weight="bold" />
                     <Text className="text-sm font-sans-bold text-white ml-2">Pausar</Text>
@@ -423,7 +479,9 @@ export default function ExerciseDetailScreen() {
                   <>
                     <Play size={18} color="#FFFFFF" weight="bold" />
                     <Text className="text-sm font-sans-bold text-white ml-2">
-                      {timeLeft < targetTime && timeLeft > 0 ? 'Continuar' : 'Iniciar'}
+                      {isCurrentExerciseActive && timeLeft < targetTime && timeLeft > 0
+                        ? 'Continuar'
+                        : 'Iniciar'}
                     </Text>
                   </>
                 )}

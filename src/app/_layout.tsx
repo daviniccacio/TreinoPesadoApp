@@ -207,7 +207,6 @@ async function fetchUserProfile() {
   setNetworkError(false);
 
   try {
-    // Busca o perfil no Supabase de forma segura
     const { data: profile, error } = await supabase
       .from('profiles')
       .select('role, is_blocked, accepted_terms')
@@ -216,18 +215,30 @@ async function fetchUserProfile() {
 
     if (error) {
       console.error('Erro ao verificar perfil do usuário:', error.message);
+
+      const msg = error.message.toLowerCase();
+      const isJwtClockOrAuthError =
+        msg.includes('jwt') ||
+        msg.includes('issued at future') ||
+        msg.includes('expired');
+
+      if (isJwtClockOrAuthError) {
+        await supabase.auth.signOut();
+        setSession(null);
+        setUserProfile(null);
+        Alert.alert(
+          'Sessão ou Relógio Inválido',
+          'Verifique se a data e a hora do seu aparelho estão automáticas e faça login novamente.'
+        );
+        router.replace('/(auth)/login');
+        return;
+      }
+
       setNetworkError(true);
     } else if (profile) {
-      // 🟢 CASO 1: Perfil encontrado com sucesso
       setUserProfile(profile as UserProfile);
-      if (!profile.accepted_terms) {
-        setShowTermsModal(true);
-      } else {
-        setShowTermsModal(false);
-      }
+      setShowTermsModal(!profile.accepted_terms);
     } else {
-      // 🔴 CASO 2: SESSÃO FANTASMA DETECTADA (Conta excluída do Supabase)
-      // Se a sessão local existe mas o perfil não foi encontrado no banco, deslogamos o app!
       console.warn('⚠️ Conta excluída detectada no banco. Encerrando sessão local...');
       await supabase.auth.signOut();
       setSession(null);

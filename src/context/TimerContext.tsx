@@ -1,8 +1,8 @@
 // ============================================================================
-// DOCUMENTAÇÃO: CONTEXTO GLOBAL DO TEMPORIZADOR (VERSÃO CORRIGIDA TS2304)
+// DOCUMENTAÇÃO: CONTEXTO GLOBAL DO TEMPORIZADOR (COM VÍNCULO POR EXERCÍCIO)
 // ============================================================================
-// Gerencia o temporizador global utilizando amostragem de 200ms e timestamps
-// precisos para evitar travamentos visuais e persistir em background.
+// Gerencia o temporizador global utilizando amostragem de 200ms, timestamps
+// precisos em background e identificação do exercício dono do timer ativo.
 // ============================================================================
 
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode, useCallback } from 'react';
@@ -12,8 +12,9 @@ interface TimerContextData {
   timeLeft: number;
   targetTime: number;
   isRunning: boolean;
+  exerciseId: string | null;
   exerciseName: string | null;
-  startTimer: (seconds: number, name?: string) => void;
+  startTimer: (seconds: number, name?: string, id?: string) => void;
   pauseTimer: () => void;
   resumeTimer: () => void;
   resetTimer: () => void;
@@ -29,6 +30,7 @@ export function TimerProvider({ children }: { children: ReactNode }) {
   const [targetTime, setTargetTime] = useState<number>(0);
   const [timeLeft, setTimeLeft] = useState<number>(0);
   const [isRunning, setIsRunning] = useState<boolean>(false);
+  const [exerciseId, setExerciseId] = useState<string | null>(null);
   const [exerciseName, setExerciseName] = useState<string | null>(null);
   const [endTime, setEndTime] = useState<number | null>(null);
 
@@ -87,7 +89,7 @@ export function TimerProvider({ children }: { children: ReactNode }) {
     };
   }, [isRunning, endTime, updateTimerFromTimestamp]);
 
-  function startTimer(seconds: number, name?: string) {
+  function startTimer(seconds: number, name?: string, id?: string) {
     const validSeconds = Math.min(MAX_TIMER_SECONDS, seconds);
     const calculatedEndTime = Date.now() + validSeconds * 1000;
 
@@ -95,7 +97,8 @@ export function TimerProvider({ children }: { children: ReactNode }) {
     setTimeLeft(validSeconds);
     setEndTime(calculatedEndTime);
     setIsRunning(true);
-    if (name) setExerciseName(name);
+    setExerciseName(name ?? null);
+    setExerciseId(id ?? null);
   }
 
   function pauseTimer() {
@@ -116,6 +119,8 @@ export function TimerProvider({ children }: { children: ReactNode }) {
     setEndTime(null);
     setTimeLeft(0);
     setTargetTime(0);
+    setExerciseId(null);
+    setExerciseName(null);
   }
 
   function addSeconds(secondsToAdd: number) {
@@ -138,7 +143,7 @@ export function TimerProvider({ children }: { children: ReactNode }) {
     );
 
     setTimeLeft(newTime);
-    setTargetTime(newTime); // 🟢 CORRIGIDO: Passando newTime em vez do antigo newTarget
+    setTargetTime(newTime);
 
     if (isRunning) {
       setEndTime(Date.now() + newTime * 1000);
@@ -151,6 +156,7 @@ export function TimerProvider({ children }: { children: ReactNode }) {
         timeLeft,
         targetTime,
         isRunning,
+        exerciseId,
         exerciseName,
         startTimer,
         pauseTimer,
