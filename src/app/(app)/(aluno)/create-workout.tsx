@@ -3,10 +3,10 @@
 // ============================================================================
 // Permite ao aluno criar ou editar uma ficha personalizada escolhendo um ou
 // MÚLTIPLOS dias da semana com busca de exercícios sem acentos, proteção de
-// dados e salvamento otimizado.
+// dados, catálogo cacheado e sincronização completa de cache.
 // ============================================================================
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   View,
   Text,
@@ -33,7 +33,7 @@ import {
   Calendar,
   Target,
 } from "phosphor-react-native";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Image } from "expo-image";
 import { MotiView } from "moti";
 
@@ -156,6 +156,35 @@ interface ShowAlertModalOptions {
   onConfirm?: () => void;
 }
 
+function serializeFormSnapshot(
+  title: string,
+  description: string,
+  days: string[],
+  exercises: SelectedExercise[]
+): string {
+  return JSON.stringify({
+    title: title.trim(),
+    description: description.trim(),
+    days,
+    exercises: exercises.map((e) => ({
+      exercise_id: e.exercise_id,
+      sets: e.sets.trim(),
+      reps: e.reps.trim(),
+      weight: e.weight.trim(),
+    })),
+  });
+}
+
+async function fetchExercisesCatalog(): Promise<ExerciseOption[]> {
+  const { data, error } = await supabase
+    .from("exercises")
+    .select("id, name, category_id, gif_key")
+    .order("name", { ascending: true });
+
+  if (error) throw new Error(error.message);
+  return data || [];
+}
+
 export default function CreateOrEditWorkoutScreen() {
   const router = useRouter();
   const navigation = useNavigation();
@@ -170,24 +199,22 @@ export default function CreateOrEditWorkoutScreen() {
   // ESTADOS DO FORMULÁRIO
   const [workoutTitle, setWorkoutTitle] = useState("");
   const [workoutDescription, setWorkoutDescription] = useState("");
-
-  // ESTADO PARA SUPORTAR MÚLTIPLOS DIAS (ARRAY)
   const [selectedDays, setSelectedDays] = useState<string[]>(["Livre"]);
-
   const [selectedExercises, setSelectedExercises] = useState<SelectedExercise[]>([]);
-  const [isLoadingWorkout, setIsLoadingWorkout] = useState(false);
+
+  const [isLoadingWorkout, setIsLoadingWorkout] = useState(isEditing);
   const [isSaving, setIsSaving] = useState(false);
-  const [isSaved, setIsSaved] = useState(false);
+  const isSavedRef = useRef(false);
+
+  // Snapshot inicial para detectar alterações reais (evita alerta falso no modo edição)
+  const [initialSnapshot, setInitialSnapshot] = useState<string>(() =>
+    serializeFormSnapshot("", "", ["Livre"], [])
+  );
 
   // ESTADOS DO MODAL DE SELEÇÃO DE EXERCÍCIOS
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [availableExercises, setAvailableExercises] = useState<ExerciseOption[]>([]);
-  const [isLoadingAvailable, setIsLoadingAvailable] = useState(false);
-
-  // ESTADOS DE FILTRO E BUSCA DO MODAL
   const [selectedCategory, setSelectedCategory] = useState<string>("TODOS");
   const [searchQuery, setSearchQuery] = useState<string>("");
-
   const [expandedModalExerciseId, setExpandedModalExerciseId] = useState<string | null>(null);
 
   const [modalConfig, setModalConfig] = useState<{
@@ -207,7 +234,7 @@ export default function CreateOrEditWorkoutScreen() {
     confirmText: "Entendi",
     cancelText: "Cancelar",
     showCancelButton: false,
-    onConfirm: () => { },
+    onConfirm: () => {},
   });
 
   function showAlertModal({
@@ -234,6 +261,28 @@ export default function CreateOrEditWorkoutScreen() {
     });
   }
 
+  // Catálogo de exercícios cacheado via React Query (carrega sob demanda ao abrir o modal)
+  const {
+    data: availableExercises = [],
+    isLoading: isLoadingAvailable,
+    isError: isExercisesError,
+  } = useQuery({
+    queryKey: ["exercises-catalog"],
+    queryFn: fetchExercisesCatalog,
+    enabled: isModalOpen,
+    staleTime: 1000 * 60 * 15,
+  });
+
+  useEffect(() => {
+    if (isExercisesError && isModalOpen) {
+      showAlertModal({
+        title: "Erro",
+        message: "Não foi possível carregar a lista de exercícios.",
+        type: "danger",
+      });
+    }
+  }, [isExercisesError, isModalOpen]);
+
   // FUNÇÃO DE ALTERNÂNCIA (TOGGLE) DE MULTI-DIAS
   function handleToggleDay(day: string) {
     if (day === "Livre") {
@@ -253,14 +302,27 @@ export default function CreateOrEditWorkoutScreen() {
     });
   }
 
-  const isFormDirty =
-    selectedExercises.length > 0 ||
-    workoutTitle.trim().length > 0 ||
-    workoutDescription.trim().length > 0;
+  const isFormDirty = useMemo(() => {
+    if (isLoadingWorkout) return false;
+    const currentSnapshot = serializeFormSnapshot(
+      workoutTitle,
+      workoutDescription,
+      selectedDays,
+      selectedExercises
+    );
+    return currentSnapshot !== initialSnapshot;
+  }, [
+    isLoadingWorkout,
+    workoutTitle,
+    workoutDescription,
+    selectedDays,
+    selectedExercises,
+    initialSnapshot,
+  ]);
 
   useEffect(() => {
     const unsubscribe = (navigation as any).addListener("beforeRemove", (e: any) => {
-      if (!isFormDirty || isSaved) {
+      if (!isFormDirty || isSavedRef.current) {
         return;
       }
 
@@ -281,9 +343,9 @@ export default function CreateOrEditWorkoutScreen() {
     });
 
     return unsubscribe;
-  }, [navigation, isFormDirty, isSaved]);
+  }, [navigation, isFormDirty]);
 
-  // CARREGAMENTO DOS DADOS PARA EDIÇÃO (PARSING DE TEXTO PARA ARRAY)
+  // CARREGAMENTO DOS DADOS PARA EDIÇÃO
   useEffect(() => {
     async function loadWorkoutForEditing() {
       if (!planId) return;
@@ -318,17 +380,16 @@ export default function CreateOrEditWorkoutScreen() {
         if (error) throw new Error(error.message);
 
         if (data) {
-          setWorkoutTitle(data.title || "");
-          setWorkoutDescription(data.description || "");
+          const loadedTitle = data.title || "";
+          const loadedDescription = data.description || "";
 
+          let loadedDays = ["Livre"];
           if (data.day_of_week) {
             const daysArray = data.day_of_week
               .split(",")
               .map((d: string) => d.trim())
               .filter((d: string) => DAYS_OF_WEEK.includes(d));
-            setSelectedDays(daysArray.length > 0 ? daysArray : ["Livre"]);
-          } else {
-            setSelectedDays(["Livre"]);
+            if (daysArray.length > 0) loadedDays = daysArray;
           }
 
           const formattedExercises: SelectedExercise[] = (
@@ -343,7 +404,18 @@ export default function CreateOrEditWorkoutScreen() {
             gif_key: item.exercises?.gif_key || null,
           }));
 
+          setWorkoutTitle(loadedTitle);
+          setWorkoutDescription(loadedDescription);
+          setSelectedDays(loadedDays);
           setSelectedExercises(formattedExercises);
+          setInitialSnapshot(
+            serializeFormSnapshot(
+              loadedTitle,
+              loadedDescription,
+              loadedDays,
+              formattedExercises
+            )
+          );
         }
       } catch (err: any) {
         showAlertModal({
@@ -359,32 +431,11 @@ export default function CreateOrEditWorkoutScreen() {
     loadWorkoutForEditing();
   }, [planId]);
 
-  async function handleOpenAddExerciseModal() {
-    setIsModalOpen(true);
+  function handleOpenAddExerciseModal() {
     setExpandedModalExerciseId(null);
     setSelectedCategory("TODOS");
     setSearchQuery("");
-
-    if (availableExercises.length > 0) return;
-
-    try {
-      setIsLoadingAvailable(true);
-      const { data, error } = await supabase
-        .from("exercises")
-        .select("id, name, category_id, gif_key")
-        .order("name", { ascending: true });
-
-      if (error) throw new Error(error.message);
-      setAvailableExercises(data || []);
-    } catch (err: any) {
-      showAlertModal({
-        title: "Erro",
-        message: "Não foi possível carregar a lista de exercícios.",
-        type: "danger",
-      });
-    } finally {
-      setIsLoadingAvailable(false);
-    }
+    setIsModalOpen(true);
   }
 
   const categoriesList = useMemo(() => {
@@ -410,20 +461,17 @@ export default function CreateOrEditWorkoutScreen() {
     });
   }, [availableExercises, selectedCategory, searchQuery]);
 
-  function handleSelectExercise(exercise: ExerciseOption) {
-    const alreadyExists = selectedExercises.some(
-      (e) => e.exercise_id === exercise.id
-    );
+  const handleSelectExercise = useCallback((exercise: ExerciseOption) => {
+    setSelectedExercises((prev) => {
+      const alreadyExists = prev.some((e) => e.exercise_id === exercise.id);
 
-    if (alreadyExists) {
-      setSelectedExercises((prev) =>
-        prev.filter((e) => e.exercise_id !== exercise.id)
-      );
-      if (expandedModalExerciseId === exercise.id) {
-        setExpandedModalExerciseId(null);
+      if (alreadyExists) {
+        setExpandedModalExerciseId((curr) => (curr === exercise.id ? null : curr));
+        return prev.filter((e) => e.exercise_id !== exercise.id);
       }
-    } else {
-      setSelectedExercises((prev) => [
+
+      setExpandedModalExerciseId(exercise.id);
+      return [
         ...prev,
         {
           exercise_id: exercise.id,
@@ -434,10 +482,9 @@ export default function CreateOrEditWorkoutScreen() {
           weight: "0kg",
           gif_key: exercise.gif_key,
         },
-      ]);
-      setExpandedModalExerciseId(exercise.id);
-    }
-  }
+      ];
+    });
+  }, []);
 
   function handleUpdateExerciseField(
     index: number,
@@ -447,7 +494,7 @@ export default function CreateOrEditWorkoutScreen() {
     const cleanVal = sanitizeInput(value);
     setSelectedExercises((prev) => {
       const updated = [...prev];
-      updated[index][field] = cleanVal;
+      updated[index] = { ...updated[index], [field]: cleanVal };
       return updated;
     });
   }
@@ -463,10 +510,11 @@ export default function CreateOrEditWorkoutScreen() {
 
       return (
         <View
-          className={`p-3.5 rounded-2xl border mb-2.5 overflow-hidden ${isAdded
-            ? "bg-[#59C83A]/10 border-[#59C83A]"
-            : "bg-[#f8f9fa] dark:bg-zinc-950 border-[#e2dfe1] dark:border-zinc-800"
-            }`}
+          className={`p-3.5 rounded-2xl border mb-2.5 overflow-hidden ${
+            isAdded
+              ? "bg-[#59C83A]/10 border-[#59C83A]"
+              : "bg-[#f8f9fa] dark:bg-zinc-950 border-[#e2dfe1] dark:border-zinc-800"
+          }`}
         >
           <TouchableOpacity
             onPress={() => handleSelectExercise(item)}
@@ -511,10 +559,10 @@ export default function CreateOrEditWorkoutScreen() {
         </View>
       );
     },
-    [selectedExercises, expandedModalExerciseId]
+    [selectedExercises, expandedModalExerciseId, handleSelectExercise]
   );
 
-  // ENVIANDO DIAS FORMATADOS (JOIN COM VÍRGULAS)
+  // ENVIANDO DIAS FORMATADOS E INVALIDANDO TODOS OS CACHES DEPENDENTES
   async function handleSaveWorkout() {
     const cleanTitle = sanitizeInput(workoutTitle);
     const cleanDescription = sanitizeInput(workoutDescription);
@@ -541,10 +589,11 @@ export default function CreateOrEditWorkoutScreen() {
     try {
       setIsSaving(true);
       const {
-        data: { user },
-      } = await supabase.auth.getUser();
+        data: { session },
+      } = await supabase.auth.getSession();
 
-      if (!user) throw new Error("Sessão expirada. Faça login novamente.");
+      const userId = session?.user?.id;
+      if (!userId) throw new Error("Sessão expirada. Faça login novamente.");
 
       let currentWorkoutId = planId;
 
@@ -555,7 +604,7 @@ export default function CreateOrEditWorkoutScreen() {
       };
 
       if (isEditing && planId) {
-        let { error: updateError } = await supabase
+        const { error: updateError } = await supabase
           .from("custom_workouts")
           .update(payload)
           .eq("id", planId);
@@ -587,8 +636,8 @@ export default function CreateOrEditWorkoutScreen() {
           .from("custom_workouts")
           .insert({
             ...payload,
-            user_id: user.id,
-            student_id: user.id,
+            user_id: userId,
+            student_id: userId,
           })
           .select("id")
           .single();
@@ -599,8 +648,8 @@ export default function CreateOrEditWorkoutScreen() {
             .insert({
               title: cleanTitle,
               day_of_week: formattedDaysString,
-              user_id: user.id,
-              student_id: user.id,
+              user_id: userId,
+              student_id: userId,
             })
             .select("id")
             .single();
@@ -648,16 +697,25 @@ export default function CreateOrEditWorkoutScreen() {
         }
       }
 
-      queryClient.invalidateQueries({ queryKey: ["student-workouts"] });
-      queryClient.invalidateQueries({ queryKey: ["student-home-data"] });
-      queryClient.invalidateQueries({ queryKey: ["today-workout-hero"] });
-      if (planId) {
-        queryClient.invalidateQueries({
-          queryKey: ["custom-workout-detail", planId],
-        });
-      }
+      // Invalidação sincronizada com Meus Treinos, Home e Modal de Detalhes
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["student-workouts"] }),
+        queryClient.invalidateQueries({ queryKey: ["student-home-data"] }),
+        queryClient.invalidateQueries({ queryKey: ["today-workout-hero"] }),
+        queryClient.invalidateQueries({ queryKey: ["student-streak"] }),
+        ...(planId
+          ? [
+              queryClient.invalidateQueries({
+                queryKey: ["custom-workout-detail", planId],
+              }),
+              queryClient.invalidateQueries({
+                queryKey: ["workout-details-exercises", planId, "custom"],
+              }),
+            ]
+          : []),
+      ]);
 
-      setIsSaved(true);
+      isSavedRef.current = true;
 
       showAlertModal({
         title: "Sucesso! 🎉",
@@ -682,6 +740,7 @@ export default function CreateOrEditWorkoutScreen() {
   }
 
   const safeTopPadding = Math.max(insets?.top || 0, 16);
+  const safeBottomPadding = Math.max(insets?.bottom || 0, 20);
 
   return (
     <View
@@ -718,7 +777,8 @@ export default function CreateOrEditWorkoutScreen() {
       ) : (
         <ScrollView
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: 40 }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingBottom: 24 + safeBottomPadding }}
         >
           <MotiView
             from={{ opacity: 0, translateY: 10 }}
@@ -762,7 +822,6 @@ export default function CreateOrEditWorkoutScreen() {
               </Text>
             </View>
 
-            {/* INTERFACE DE COMPONENTES CHIP (MULTI-SELEÇÃO) */}
             {/* INTERFACE DE COMPONENTES CHIP EM LINHA ÚNICA */}
             <View className="flex-row items-center gap-1.5 mb-6">
               {DAYS_OF_WEEK.map((day) => {
@@ -772,15 +831,17 @@ export default function CreateOrEditWorkoutScreen() {
                     key={day}
                     onPress={() => handleToggleDay(day)}
                     activeOpacity={0.7}
-                    className={`flex-1 py-2.5 rounded-xl border items-center justify-center ${isActive
+                    className={`flex-1 py-2.5 rounded-xl border items-center justify-center ${
+                      isActive
                         ? "bg-[#59C83A] border-[#59C83A]"
                         : "bg-[#f8f9fa] dark:bg-zinc-900 border-[#e2dfe1] dark:border-zinc-800"
-                      }`}
+                    }`}
                   >
                     <Text
                       numberOfLines={1}
-                      className={`text-xs font-sans-bold ${isActive ? "text-white" : "text-[#71717a] dark:text-zinc-400"
-                        }`}
+                      className={`text-xs font-sans-bold ${
+                        isActive ? "text-white" : "text-[#71717a] dark:text-zinc-400"
+                      }`}
                     >
                       {DAY_SHORT_LABELS[day] || day}
                     </Text>
@@ -1022,16 +1083,18 @@ export default function CreateOrEditWorkoutScreen() {
                         <TouchableOpacity
                           key={cat}
                           onPress={() => setSelectedCategory(cat)}
-                          className={`px-3.5 py-1.5 rounded-xl border ${isActive
-                            ? "bg-[#59C83A] border-[#59C83A]"
-                            : "bg-[#f8f9fa] dark:bg-zinc-950 border-[#e2dfe1] dark:border-zinc-800"
-                            }`}
+                          className={`px-3.5 py-1.5 rounded-xl border ${
+                            isActive
+                              ? "bg-[#59C83A] border-[#59C83A]"
+                              : "bg-[#f8f9fa] dark:bg-zinc-950 border-[#e2dfe1] dark:border-zinc-800"
+                          }`}
                         >
                           <Text
-                            className={`text-xs font-sans-bold ${isActive
-                              ? "text-white"
-                              : "text-[#71717a] dark:text-zinc-400"
-                              }`}
+                            className={`text-xs font-sans-bold ${
+                              isActive
+                                ? "text-white"
+                                : "text-[#71717a] dark:text-zinc-400"
+                            }`}
                           >
                             {displayLabel}
                           </Text>
@@ -1057,6 +1120,8 @@ export default function CreateOrEditWorkoutScreen() {
                     data={filteredExercises}
                     keyExtractor={(item) => item.id}
                     showsVerticalScrollIndicator={false}
+                    keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={{ paddingBottom: safeBottomPadding }}
                     renderItem={renderModalExerciseItem}
                     initialNumToRender={10}
                     maxToRenderPerBatch={10}

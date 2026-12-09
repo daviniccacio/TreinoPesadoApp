@@ -5,9 +5,9 @@
 // de calendário idêntica à tela Meus Treinos e identificação do Personal.
 // ============================================================================
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, Text, TouchableOpacity, useColorScheme } from 'react-native';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { MotiView } from 'moti';
 import {
@@ -30,17 +30,11 @@ export function TodayWorkoutHeroCard() {
 
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
 
-  const { data, isLoading, refetch } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: ['today-workout-hero'],
     queryFn: fetchTodayWorkoutSummary,
-    staleTime: 1000 * 60 * 2,
+    staleTime: 1000 * 60 * 5,
   });
-
-  useFocusEffect(
-    useCallback(() => {
-      void refetch();
-    }, [refetch])
-  );
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -191,7 +185,6 @@ export function TodayWorkoutHeroCard() {
         </View>
       </View>
 
-      {/* Seletor rápido caso o aluno tenha mais de 1 treino marcado no mesmo dia */}
       {data.todayWorkouts.length > 1 && (
         <View className="flex-row flex-wrap gap-2 mb-2.5">
           {data.todayWorkouts.map((item, idx) => {

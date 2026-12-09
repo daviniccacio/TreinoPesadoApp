@@ -2,8 +2,8 @@
 // DOCUMENTAÇÃO: TELA MEUS TREINOS (ÁREA DO ALUNO) COM BUSCA SEM ACENTOS
 // ============================================================================
 // Exibe as fichas de treino do personal vinculado (com o nome do Personal)
-// e os treinos personalizados do aluno, com filtro por categoria e busca
-// tolerante a acentos e maiúsculas.
+// e os treinos personalizados do aluno, com filtro por categoria, busca
+// tolerante a acentos e consultas paralelas otimizadas.
 // ============================================================================
 
 import React, { useState } from "react";
@@ -242,55 +242,55 @@ function sanitizeReps(rawReps: any): string {
 
 /**
  * Busca as fichas atribuídas pelo Personal atualmente vinculado e os treinos do aluno
+ * utilizando sessão local e chamadas paralelas ao Supabase.
  */
 async function fetchStudentWorkouts(): Promise<WorkoutCardItem[]> {
   const {
-    data: { user },
-  } = await supabase.auth.getUser();
+    data: { session },
+  } = await supabase.auth.getSession();
 
-  if (!user) throw new Error("Usuário não autenticado");
+  const userId = session?.user?.id;
+  if (!userId) throw new Error("Usuário não autenticado");
 
   const combinedList: WorkoutCardItem[] = [];
 
-  // 1. Verifica qual Personal está atualmente vinculado ao aluno e busca o nome dele
-  let activePersonalId: string | null = null;
-  let activePersonalName: string | null = null;
-
-  try {
-    const { data: studentProfile } = await supabase
+  // ETAPA 1 (PARALELA): Busca personal_id do aluno + treinos personalizados
+  const [studentProfileRes, customRes] = await Promise.all([
+    supabase
       .from("profiles")
       .select("personal_id")
-      .eq("id", user.id)
-      .maybeSingle();
+      .eq("id", userId)
+      .maybeSingle(),
+    supabase
+      .from("custom_workouts")
+      .select("*")
+      .or(`user_id.eq.${userId},student_id.eq.${userId}`),
+  ]);
 
-    if (studentProfile?.personal_id) {
-      activePersonalId = studentProfile.personal_id;
+  const activePersonalId = studentProfileRes.data?.personal_id ?? null;
 
-      const { data: personalProfile } = await supabase
-        .from("profiles")
-        .select("full_name")
-        .eq("id", activePersonalId)
-        .maybeSingle();
-
-      if (personalProfile?.full_name) {
-        activePersonalName = sanitizeInput(personalProfile.full_name.trim());
-      }
-    }
-  } catch (e) {
-    console.warn("Erro ao buscar dados do personal vinculado:", e);
-  }
-
-  // 2. Busca fichas prescritas SOMENTE se houver Personal vinculado ativo
+  // ETAPA 2 (PARALELA): Se houver Personal vinculado ativo, busca nome + fichas prescritas
   if (activePersonalId) {
     try {
-      const { data: prescribedData, error } = await supabase
-        .from("workout_plans")
-        .select("*")
-        .eq("student_id", user.id)
-        .eq("personal_id", activePersonalId);
+      const [personalProfileRes, prescribedRes] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("full_name")
+          .eq("id", activePersonalId)
+          .maybeSingle(),
+        supabase
+          .from("workout_plans")
+          .select("*")
+          .eq("student_id", userId)
+          .eq("personal_id", activePersonalId),
+      ]);
 
-      if (!error && prescribedData) {
-        prescribedData.forEach((item: any) => {
+      const activePersonalName = personalProfileRes.data?.full_name
+        ? sanitizeInput(personalProfileRes.data.full_name.trim())
+        : null;
+
+      if (!prescribedRes.error && prescribedRes.data) {
+        prescribedRes.data.forEach((item: any) => {
           const rawDay =
             item.day_of_week ||
             item.days_of_week ||
@@ -312,42 +312,33 @@ async function fetchStudentWorkouts(): Promise<WorkoutCardItem[]> {
         });
       }
     } catch (e) {
-      console.warn("Erro ao carregar workout_plans:", e);
+      console.warn("Erro ao carregar dados do personal vinculado:", e);
     }
   }
 
-  // 3. Busca treinos personalizados criados pelo próprio aluno (mantidos sempre)
-  try {
-    const { data: customData, error } = await supabase
-      .from("custom_workouts")
-      .select("*")
-      .or(`user_id.eq.${user.id},student_id.eq.${user.id}`);
+  // Processa treinos personalizados já trazidos na Etapa 1
+  if (!customRes.error && customRes.data) {
+    const customMap = new Map();
+    customRes.data.forEach((item: any) => customMap.set(item.id, item));
 
-    if (!error && customData) {
-      const customMap = new Map();
-      customData.forEach((item: any) => customMap.set(item.id, item));
+    customMap.forEach((item: any) => {
+      const rawDay =
+        item.day_of_week ||
+        item.days_of_week ||
+        item.week_day ||
+        item.day ||
+        item.target_day;
 
-      customMap.forEach((item: any) => {
-        const rawDay =
-          item.day_of_week ||
-          item.days_of_week ||
-          item.week_day ||
-          item.day ||
-          item.target_day;
-
-        combinedList.push({
-          id: item.id,
-          title: sanitizeInput(item.title || "Treino Personalizado"),
-          type: "custom",
-          subtitle: sanitizeInput(item.description || "Criado por mim"),
-          personalName: null,
-          day_of_week: formatDaysOfWeek(rawDay),
-          raw_days: rawDay,
-        });
+      combinedList.push({
+        id: item.id,
+        title: sanitizeInput(item.title || "Treino Personalizado"),
+        type: "custom",
+        subtitle: sanitizeInput(item.description || "Criado por mim"),
+        personalName: null,
+        day_of_week: formatDaysOfWeek(rawDay),
+        raw_days: rawDay,
       });
-    }
-  } catch (e) {
-    console.warn("Erro ao carregar custom_workouts:", e);
+    });
   }
 
   return combinedList;
@@ -531,6 +522,7 @@ export default function MyWorkoutsScreen() {
   } = useQuery({
     queryKey: ["student-workouts"],
     queryFn: fetchStudentWorkouts,
+    staleTime: 1000 * 60 * 5,
   });
 
   const { data: exercisesForDetails = [], isLoading: isLoadingExercises } = useQuery({
@@ -545,6 +537,7 @@ export default function MyWorkoutsScreen() {
         selectedWorkoutForDetails!.type
       ),
     enabled: !!selectedWorkoutForDetails?.id,
+    staleTime: 1000 * 60 * 5,
   });
 
   const deleteWorkoutMutation = useMutation({
@@ -558,8 +551,11 @@ export default function MyWorkoutsScreen() {
       return workoutId;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["student-workouts"] });
-      queryClient.invalidateQueries({ queryKey: ["student-home-data"] });
+      void queryClient.invalidateQueries({ queryKey: ["student-workouts"] });
+      void queryClient.invalidateQueries({ queryKey: ["student-home-data"] });
+      void queryClient.invalidateQueries({ queryKey: ["today-workout-hero"] });
+      void queryClient.invalidateQueries({ queryKey: ["student-streak"] });
+
       showAlertModal({
         title: "Sucesso! 🎉",
         message: "O treino foi excluído com sucesso!",

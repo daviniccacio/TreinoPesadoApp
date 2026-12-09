@@ -6,7 +6,7 @@
 // aviso automático de proteção de escudo.
 // ============================================================================
 
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -15,7 +15,6 @@ import {
   TouchableWithoutFeedback,
   useColorScheme,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { MotiView } from 'moti';
 import { Fire, ShieldCheck, Check, Trophy, Question } from 'phosphor-react-native';
@@ -131,7 +130,6 @@ export function StreakHelpModal({ visible, onClose, isDark }: StreakHelpModalPro
                   isDark ? 'text-zinc-300' : 'text-[#414755]'
                 }`}
               >
-                
                 <Text
                   className={`font-sans-bold ${
                     isDark ? 'text-white' : 'text-[#1b1b1d]'
@@ -148,7 +146,6 @@ export function StreakHelpModal({ visible, onClose, isDark }: StreakHelpModalPro
                   isDark ? 'text-zinc-300' : 'text-[#414755]'
                 }`}
               >
-                
                 <Text
                   className={`font-sans-bold ${
                     isDark ? 'text-white' : 'text-[#1b1b1d]'
@@ -165,7 +162,6 @@ export function StreakHelpModal({ visible, onClose, isDark }: StreakHelpModalPro
                   isDark ? 'text-zinc-300' : 'text-[#414755]'
                 }`}
               >
-              
                 <Text
                   className={`font-sans-bold ${
                     isDark ? 'text-white' : 'text-[#1b1b1d]'
@@ -206,23 +202,18 @@ export function StreakBadgeCard() {
 
   const [helpModalVisible, setHelpModalVisible] = useState(false);
 
-  const { data, isLoading, refetch } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: ['student-streak'],
     queryFn: async () => {
       const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) return null;
-      return syncAndGetStudentStreak(user.id);
+        data: { session },
+      } = await supabase.auth.getSession();
+      const userId = session?.user?.id;
+      if (!userId) return null;
+      return syncAndGetStudentStreak(userId);
     },
-    staleTime: 1000 * 60 * 2,
+    staleTime: 1000 * 60 * 5,
   });
-
-  useFocusEffect(
-    useCallback(() => {
-      void refetch();
-    }, [refetch])
-  );
 
   if (isLoading) {
     return (

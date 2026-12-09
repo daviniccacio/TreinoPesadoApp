@@ -2,7 +2,8 @@
 // DOCUMENTAÇÃO: TELA DE EXECUÇÃO DE TREINO COM SUPORTE A BACKGROUND E KEEP-AWAKE
 // ============================================================================
 // Gerencia a execução do treino utilizando timestamps para impedir que o tempo
-// congele em segundo plano. Mantém a tela acesa via expo-keep-awake.
+// congele em segundo plano. Mantém a tela acesa via expo-keep-awake e mantém
+// o cache dos cards da Home atualizado ao finalizar a sessão.
 // ============================================================================
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
@@ -401,36 +402,43 @@ export default function ExecuteWorkoutScreen() {
   const finishWorkoutMutation = useMutation({
     mutationFn: async (duration: number) => {
       const {
-        data: { user },
-      } = await supabase.auth.getUser();
+        data: { session },
+      } = await supabase.auth.getSession();
 
-      if (!user) throw new Error("Usuário não autenticado.");
+      const userId = session?.user?.id;
+      if (!userId) throw new Error("Usuário não autenticado.");
 
       // 1. Salva o histórico de treino concluído na tabela workout_logs
       const { error } = await supabase.from("workout_logs").insert({
-        student_id: user.id,
+        student_id: userId,
         workout_title: workoutName,
         duration_seconds: duration,
       });
 
       if (error) throw new Error(error.message);
 
-      // 2. Atualiza a ofensiva semanal (Streak + Escudo de Descanso)
-      const updatedStreak = await registerWorkoutStreakProgress(user.id);
-
-      // 3. Dispara a notificação Push EXCLUSIVAMENTE para o Personal do aluno
-      await notifyPersonalOnWorkoutCompletion({
-        studentId: user.id,
-        workoutTitle: workoutName,
-      });
+      // 2. Atualiza a ofensiva semanal e notifica o Personal em paralelo
+      const [updatedStreak] = await Promise.all([
+        registerWorkoutStreakProgress(userId),
+        notifyPersonalOnWorkoutCompletion({
+          studentId: userId,
+          workoutTitle: workoutName,
+        }).catch((err) => {
+          console.warn("[execute-workout] Falha ao notificar personal:", err);
+        }),
+      ]);
 
       return { duration, updatedStreak };
     },
     onSuccess: ({ duration, updatedStreak }) => {
-      queryClient.invalidateQueries({ queryKey: ["workout-history"] });
-      queryClient.invalidateQueries({ queryKey: ["student-profile-stats"] });
-      queryClient.invalidateQueries({ queryKey: ["student-home-data"] });
-      queryClient.invalidateQueries({ queryKey: ["student-streak"] });
+      // Atualiza imediatamente o cache da ofensiva para resposta instantânea na Home
+      queryClient.setQueryData(["student-streak"], updatedStreak);
+
+      void queryClient.invalidateQueries({ queryKey: ["today-workout-hero"] });
+      void queryClient.invalidateQueries({ queryKey: ["student-streak"] });
+      void queryClient.invalidateQueries({ queryKey: ["workout-history"] });
+      void queryClient.invalidateQueries({ queryKey: ["student-profile-stats"] });
+      void queryClient.invalidateQueries({ queryKey: ["student-home-data"] });
 
       resetWorkoutState();
 
@@ -484,11 +492,9 @@ export default function ExecuteWorkoutScreen() {
 
   const toggleTimerPause = () => {
     if (isTimerPaused) {
-      // Dando play
       startTimeRef.current = Date.now();
       setIsTimerPaused(false);
     } else {
-      // Dando pause
       if (startTimeRef.current !== null) {
         const sessionSeconds = Math.floor((Date.now() - startTimeRef.current) / 1000);
         accumulatedSecondsRef.current += sessionSeconds;
@@ -538,13 +544,21 @@ export default function ExecuteWorkoutScreen() {
         return;
       }
 
-      const { data, error } = await supabase
-        .from("exercises")
-        .select("name, gif_key")
-        .eq("id", item.exercise_id)
-        .single();
+      const data = await queryClient.fetchQuery({
+        queryKey: ["exercise-demo-meta", item.exercise_id],
+        queryFn: async () => {
+          const { data: exData, error } = await supabase
+            .from("exercises")
+            .select("name, gif_key")
+            .eq("id", item.exercise_id)
+            .single();
+          if (error) throw error;
+          return exData;
+        },
+        staleTime: 1000 * 60 * 10,
+      });
 
-      if (!error && data) {
+      if (data) {
         setDemoExercise((prev) => ({
           ...prev,
           name: sanitizeInput(data.name || item.name),

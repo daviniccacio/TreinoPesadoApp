@@ -3,7 +3,7 @@
 // ============================================================================
 // Gerencia o cálculo da meta semanal (Seg-Sex), contagem de dias treinados,
 // proteção automática via Escudo de Descanso na virada da semana e recompensa
-// de novos escudos a cada 4 semanas seguidas.
+// de novos escudos a cada 4 semanas seguidas, sem consultas duplicadas.
 // ============================================================================
 
 import { supabase } from '@/lib/supabase';
@@ -89,11 +89,10 @@ function toLocalDateKey(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-/**
- * Calcula a meta semanal do aluno com base nos dias agendados em suas fichas ativas.
- * Garante piso mínimo de 3 treinos/semana e teto máximo de 5 dias úteis (Seg-Sex).
- */
-export async function calculateWeeklyGoal(userId: string): Promise<number> {
+function computeWeeklyGoalFromWorkouts(
+  plans: any[] | null | undefined,
+  customWorkouts: any[] | null | undefined
+): number {
   const scheduledDays = new Set<number>();
 
   const extractDays = (rawDays: unknown) => {
@@ -124,6 +123,19 @@ export async function calculateWeeklyGoal(userId: string): Promise<number> {
     });
   };
 
+  plans?.forEach((p: any) => extractDays(p.days_of_week));
+  customWorkouts?.forEach((c: any) =>
+    extractDays(c.days_of_week ?? c.day_of_week ?? c.week_day ?? c.day ?? c.target_day)
+  );
+
+  // Piso mínimo de 3 treinos/semana e máximo de 5 (Seg-Sex)
+  return Math.min(5, Math.max(3, scheduledDays.size));
+}
+
+/**
+ * Calcula a meta semanal do aluno com base nos dias agendados em suas fichas ativas.
+ */
+export async function calculateWeeklyGoal(userId: string): Promise<number> {
   const { data: studentProfile } = await supabase
     .from('profiles')
     .select('personal_id')
@@ -146,22 +158,17 @@ export async function calculateWeeklyGoal(userId: string): Promise<number> {
       .or(`user_id.eq.${userId},student_id.eq.${userId}`),
   ]);
 
-  plans?.forEach((p: any) => extractDays(p.days_of_week));
-  customWorkouts?.forEach((c: any) =>
-    extractDays(c.days_of_week ?? c.day_of_week)
-  );
-
-  // Piso mínimo de 3 treinos/semana (inclusive para fichas "Livre" ou 1-2 dias) e máximo de 5 (Seg-Sex)
-  return Math.min(5, Math.max(3, scheduledDays.size));
+  return computeWeeklyGoalFromWorkouts(plans, customWorkouts);
 }
 
-/**
- * Sincroniza a virada da semana (aplicando ou zerando via Escudo) e retorna
- * o resumo atualizado da ofensiva do aluno.
- */
-export async function syncAndGetStudentStreak(
+interface InternalStreakSyncResult {
+  summary: StudentStreakSummary;
+  lastCompletedWeekKey: string | null;
+}
+
+async function syncStudentStreakInternal(
   userId: string
-): Promise<StudentStreakSummary> {
+): Promise<InternalStreakSyncResult> {
   const now = new Date();
   const currentWeekKey = getISOWeekKey(now);
 
@@ -175,19 +182,41 @@ export async function syncAndGetStudentStreak(
 
   const startOfWeek = getStartOfCurrentWeek(now);
 
-  const [{ data: profile }, weeklyGoal, { data: weekLogs }] = await Promise.all([
-    supabase
-      .from('profiles')
-      .select('current_streak_weeks, best_streak_weeks, rest_shields, last_completed_week_key')
-      .eq('id', userId)
-      .maybeSingle(),
-    calculateWeeklyGoal(userId),
-    supabase
-      .from('workout_logs')
-      .select('created_at')
-      .or(`student_id.eq.${userId},user_id.eq.${userId}`)
-      .gte('created_at', startOfWeek.toISOString()),
-  ]);
+  // ETAPA 1: Única consulta em `profiles` (evita buscar `personal_id` duas vezes)
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select(
+      'personal_id, current_streak_weeks, best_streak_weeks, rest_shields, last_completed_week_key'
+    )
+    .eq('id', userId)
+    .maybeSingle();
+
+  const personalId = profile?.personal_id ?? null;
+
+  // ETAPA 2 (PARALELA): Busca fichas prescritas, treinos personalizados e logs da semana
+  const plansPromise = personalId
+    ? supabase
+        .from('workout_plans')
+        .select('days_of_week')
+        .eq('student_id', userId)
+        .eq('personal_id', personalId)
+    : Promise.resolve({ data: [] as any[] });
+
+  const [{ data: plans }, { data: customWorkouts }, { data: weekLogs }] =
+    await Promise.all([
+      plansPromise,
+      supabase
+        .from('custom_workouts')
+        .select('*')
+        .or(`user_id.eq.${userId},student_id.eq.${userId}`),
+      supabase
+        .from('workout_logs')
+        .select('created_at')
+        .or(`student_id.eq.${userId},user_id.eq.${userId}`)
+        .gte('created_at', startOfWeek.toISOString()),
+    ]);
+
+  const weeklyGoal = computeWeeklyGoalFromWorkouts(plans, customWorkouts);
 
   let currentStreak = profile?.current_streak_weeks ?? 0;
   let bestStreak = profile?.best_streak_weeks ?? 0;
@@ -239,15 +268,29 @@ export async function syncAndGetStudentStreak(
   }
 
   return {
-    currentStreakWeeks: currentStreak,
-    bestStreakWeeks: bestStreak,
-    restShields,
-    weeklyGoal,
-    workoutsThisWeek,
-    isCurrentWeekCompleted,
-    shieldUsedToSaveStreak,
-    trainedWeekdays: Array.from(weekdaySet).sort((a, b) => a - b),
+    lastCompletedWeekKey: lastCompletedWeek,
+    summary: {
+      currentStreakWeeks: currentStreak,
+      bestStreakWeeks: bestStreak,
+      restShields,
+      weeklyGoal,
+      workoutsThisWeek,
+      isCurrentWeekCompleted,
+      shieldUsedToSaveStreak,
+      trainedWeekdays: Array.from(weekdaySet).sort((a, b) => a - b),
+    },
   };
+}
+
+/**
+ * Sincroniza a virada da semana (aplicando ou zerando via Escudo) e retorna
+ * o resumo atualizado da ofensiva do aluno.
+ */
+export async function syncAndGetStudentStreak(
+  userId: string
+): Promise<StudentStreakSummary> {
+  const { summary } = await syncStudentStreakInternal(userId);
+  return summary;
 }
 
 /**
@@ -257,16 +300,10 @@ export async function syncAndGetStudentStreak(
 export async function registerWorkoutStreakProgress(
   userId: string
 ): Promise<StreakUpdateResult> {
-  const summary = await syncAndGetStudentStreak(userId);
+  const { summary, lastCompletedWeekKey } = await syncStudentStreakInternal(userId);
   const currentWeekKey = getISOWeekKey(new Date());
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('last_completed_week_key')
-    .eq('id', userId)
-    .maybeSingle();
-
-  const alreadyCountedThisWeek = profile?.last_completed_week_key === currentWeekKey;
+  const alreadyCountedThisWeek = lastCompletedWeekKey === currentWeekKey;
 
   let justCompletedWeeklyGoal = false;
   let justEarnedShield = false;

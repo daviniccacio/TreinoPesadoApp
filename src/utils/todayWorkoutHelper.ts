@@ -1,9 +1,8 @@
 // ============================================================================
-// DOCUMENTAÇÃO: HELPER DE IDENTIFICAÇÃO DO TREINO DO DIA (TODAY WORKOUT HELPER)
+// DOCUMENTAÇÃO: HELPER DE IDENTIFICAÇÃO DO TREINO DO DIA (OTIMIZADO)
 // ============================================================================
-// Valida o personal_id ativo do aluno, busca o nome do Personal Trainer,
-// lê as fichas prescritas (workout_plans) e personalizadas (custom_workouts)
-// e identifica o treino de hoje ou o próximo dia programado.
+// Lê a sessão local (getSession) e executa as consultas ao Supabase em paralelo
+// (Promise.all) para reduzir a latência de carregamento do card Treino de Hoje.
 // ============================================================================
 
 import { supabase } from '@/lib/supabase';
@@ -147,11 +146,14 @@ export async function fetchTodayWorkoutSummary(): Promise<TodayWorkoutSummary> {
   const todayIndex = now.getDay();
   const todayName = WEEKDAY_NAMES[todayIndex];
 
+  // Leitura instantânea do cache local (sem chamada HTTP extra ao Auth)
   const {
-    data: { user },
-  } = await supabase.auth.getUser();
+    data: { session },
+  } = await supabase.auth.getSession();
 
-  if (!user) {
+  const userId = session?.user?.id;
+
+  if (!userId) {
     return {
       status: 'no_workouts',
       todayName,
@@ -160,98 +162,82 @@ export async function fetchTodayWorkoutSummary(): Promise<TodayWorkoutSummary> {
     };
   }
 
-  // 1. Verifica qual Personal está vinculado atualmente ao aluno
-  let activePersonalId: string | null = null;
-  let activePersonalName: string | null = null;
-
-  try {
-    const { data: studentProfile } = await supabase
+  // ETAPA 1 (PARALELA): Busca personal_id do aluno + treinos personalizados
+  const [studentProfileRes, customWorkoutsRes] = await Promise.all([
+    supabase
       .from('profiles')
       .select('personal_id')
-      .eq('id', user.id)
-      .maybeSingle();
+      .eq('id', userId)
+      .maybeSingle(),
+    supabase
+      .from('custom_workouts')
+      .select('*')
+      .or(`user_id.eq.${userId},student_id.eq.${userId}`)
+      .order('created_at', { ascending: false }),
+  ]);
 
-    if (studentProfile?.personal_id) {
-      activePersonalId = studentProfile.personal_id;
+  const activePersonalId = studentProfileRes.data?.personal_id ?? null;
+  const allWorkouts: TodayWorkoutItem[] = [];
 
-      const { data: personalProfile } = await supabase
+  // ETAPA 2 (PARALELA): Se houver personal vinculado, busca nome do personal + fichas prescritas
+  if (activePersonalId) {
+    const [personalProfileRes, prescribedRes] = await Promise.all([
+      supabase
         .from('profiles')
         .select('full_name')
         .eq('id', activePersonalId)
-        .maybeSingle();
-
-      if (personalProfile?.full_name) {
-        activePersonalName = sanitizeInput(personalProfile.full_name.trim());
-      }
-    }
-  } catch (err) {
-    console.warn('[todayWorkoutHelper] Erro ao verificar personal vinculado:', err);
-  }
-
-  const allWorkouts: TodayWorkoutItem[] = [];
-
-  // 2. Busca fichas prescritas SOMENTE se houver Personal vinculado ativo
-  if (activePersonalId) {
-    try {
-      const { data: prescribedData, error } = await supabase
+        .maybeSingle(),
+      supabase
         .from('workout_plans')
         .select('id, name, description, objective, days_of_week')
-        .eq('student_id', user.id)
+        .eq('student_id', userId)
         .eq('personal_id', activePersonalId)
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false }),
+    ]);
 
-      if (!error && prescribedData) {
-        prescribedData.forEach((item: any) => {
-          allWorkouts.push({
-            id: item.id,
-            title: sanitizeInput(item.name || 'Ficha Prescrita'),
-            subtitle: sanitizeInput(
-              item.objective || item.description || 'Ficha recomendada'
-            ),
-            type: 'prescribed',
-            personalName: activePersonalName,
-            dayIndices: parseDaysToIndices(item.days_of_week),
-          });
-        });
-      }
-    } catch (err) {
-      console.warn('[todayWorkoutHelper] Erro ao buscar workout_plans:', err);
-    }
-  }
+    const activePersonalName = personalProfileRes.data?.full_name
+      ? sanitizeInput(personalProfileRes.data.full_name.trim())
+      : null;
 
-  // 3. Busca treinos personalizados criados pelo próprio aluno
-  try {
-    const { data: customData, error } = await supabase
-      .from('custom_workouts')
-      .select('*')
-      .or(`user_id.eq.${user.id},student_id.eq.${user.id}`)
-      .order('created_at', { ascending: false });
-
-    if (!error && customData) {
-      const seenIds = new Set<string>();
-      customData.forEach((item: any) => {
-        if (seenIds.has(item.id)) return;
-        seenIds.add(item.id);
-
-        const rawDay =
-          item.days_of_week ??
-          item.day_of_week ??
-          item.week_day ??
-          item.day ??
-          item.target_day;
-
+    if (!prescribedRes.error && prescribedRes.data) {
+      prescribedRes.data.forEach((item: any) => {
         allWorkouts.push({
           id: item.id,
-          title: sanitizeInput(item.title || 'Treino Personalizado'),
-          subtitle: sanitizeInput(item.description || 'Criado por você'),
-          type: 'custom',
-          personalName: null,
-          dayIndices: parseDaysToIndices(rawDay),
+          title: sanitizeInput(item.name || 'Ficha Prescrita'),
+          subtitle: sanitizeInput(
+            item.objective || item.description || 'Ficha recomendada'
+          ),
+          type: 'prescribed',
+          personalName: activePersonalName,
+          dayIndices: parseDaysToIndices(item.days_of_week),
         });
       });
     }
-  } catch (err) {
-    console.warn('[todayWorkoutHelper] Erro ao buscar custom_workouts:', err);
+  }
+
+  // Processa os treinos personalizados já trazidos na Etapa 1
+  if (!customWorkoutsRes.error && customWorkoutsRes.data) {
+    const seenIds = new Set<string>();
+    customWorkoutsRes.data.forEach((item: any) => {
+      if (seenIds.has(item.id)) return;
+      seenIds.add(item.id);
+
+      const rawDay =
+        item.days_of_week ??
+        item.day_of_week ??
+        item.week_day ??
+        item.day ??
+        item.target_day;
+
+      allWorkouts.push({
+        id: item.id,
+        title: sanitizeInput(item.title || 'Treino Personalizado'),
+        subtitle: sanitizeInput(item.description || 'Criado por você'),
+        type: 'custom',
+        personalName: null,
+        dayIndices: parseDaysToIndices(rawDay),
+      });
+    });
   }
 
   if (allWorkouts.length === 0) {

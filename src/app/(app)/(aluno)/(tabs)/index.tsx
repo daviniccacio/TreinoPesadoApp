@@ -1,8 +1,8 @@
 // ============================================================================
-// DOCUMENTAÇÃO: TELA INICIAL / HOME (ÁREA DO ALUNO) COM SKELETON
+// DOCUMENTAÇÃO: TELA INICIAL / HOME (ÁREA DO ALUNO) OTIMIZADA SEM WATERFALL
 // ============================================================================
-// Apresenta a saudação personalizada ao aluno, card de ofensiva semanal,
-// treino do dia e a grade de grupos musculares com esqueletos de carregamento.
+// Monta os cards de Treino do Dia e Ofensiva imediatamente em paralelo com os
+// dados da Home, usando sessão local (getSession) e queries paralelas.
 // ============================================================================
 
 import React from "react";
@@ -12,22 +12,20 @@ import {
   ScrollView,
   TouchableOpacity,
   RefreshControl,
-  useColorScheme,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Plus, CaretRight } from "phosphor-react-native";
+import { CaretRight } from "phosphor-react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MotiView } from "moti";
 import { Image } from "expo-image";
 
 import { supabase } from "@/lib/supabase";
-import { sanitizeInput } from "@/lib/security"; // 🟢 Importação do módulo de sanitização
+import { sanitizeInput } from "@/lib/security";
 import { Skeleton } from "@/components/SkeletonLoading";
 import { TodayWorkoutHeroCard } from "@/components/TodayWorkoutHeroCard";
 import { StreakBadgeCard } from "@/components/StreakBadgeCard";
 
-// --- TIPAGENS DE DADOS ---
 interface Category {
   id: string;
   title: string;
@@ -42,73 +40,66 @@ interface StudentHomeData {
 const FALLBACK_IMAGE =
   "https://images.unsplash.com/photo-1534438327276-14e5300c3a48?q=80&w=600";
 
-// 🟢 SUBCOMPONENTE DE SKELETON PARA A HOME DO ALUNO
-function StudentHomeSkeleton() {
+function CategoriesGridSkeleton() {
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 120 }}>
-      {/* Skeleton do Cabeçalho */}
-      <View className="my-3">
-        <Skeleton width={180} height={22} borderRadius={6} className="mb-2" />
-        <Skeleton width={120} height={14} borderRadius={4} />
-      </View>
-
-      {/* Skeleton do Banner "Montar Meu Treino" */}
-      <Skeleton width="100%" height={68} borderRadius={16} className="mb-5" />
-
-      {/* Skeleton do Título da Seção */}
-      <Skeleton width={140} height={18} borderRadius={6} className="mb-3" />
-
-      {/* Skeleton da Grade de Categorias em 2 colunas */}
-      <View className="flex-row flex-wrap justify-between">
-        {Array.from({ length: 6 }).map((_, index) => (
-          <View key={`home-category-skeleton-${index}`} style={{ width: "48.5%" }} className="mb-3">
-            <Skeleton width="100%" height={128} borderRadius={16} />
-          </View>
-        ))}
-      </View>
-    </ScrollView>
+    <View className="flex-row flex-wrap justify-between">
+      {Array.from({ length: 6 }).map((_, index) => (
+        <View
+          key={`home-category-skeleton-${index}`}
+          style={{ width: "48.5%" }}
+          className="mb-3"
+        >
+          <Skeleton width="100%" height={128} borderRadius={16} />
+        </View>
+      ))}
+    </View>
   );
 }
 
 /**
- * Busca o primeiro nome do aluno e as categorias cadastradas no Supabase
+ * Busca o primeiro nome do aluno e as categorias em paralelo usando a sessão local
  */
 async function fetchStudentHomeData(): Promise<StudentHomeData> {
   const {
-    data: { user },
-  } = await supabase.auth.getUser();
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  const userId = session?.user?.id;
+
+  const profilePromise = userId
+    ? supabase
+        .from("profiles")
+        .select("full_name")
+        .eq("id", userId)
+        .maybeSingle()
+    : Promise.resolve({ data: null, error: null });
+
+  const categoriesPromise = supabase
+    .from("categories")
+    .select("id, title, image_url")
+    .order("title", { ascending: true });
+
+  const [profileRes, categoriesRes] = await Promise.all([
+    profilePromise,
+    categoriesPromise,
+  ]);
 
   let userName = "Atleta";
-
-  if (user) {
-    const { data: profile, error } = await supabase
-      .from("profiles")
-      .select("full_name")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    if (profile?.full_name && profile.full_name.trim() !== "") {
-      const cleanFullName = sanitizeInput(profile.full_name).trim();
-      userName = cleanFullName.split(" ")[0] || "Atleta";
-    }
+  const rawFullName = profileRes.data?.full_name;
+  if (rawFullName && rawFullName.trim() !== "") {
+    const cleanFullName = sanitizeInput(rawFullName).trim();
+    userName = cleanFullName.split(" ")[0] || "Atleta";
   }
-
-  const { data: categoriesData } = await supabase
-    .from("categories")
-    .select("*")
-    .order("title", { ascending: true });
 
   return {
     userName,
-    categories: (categoriesData || []) as Category[],
+    categories: (categoriesRes.data || []) as Category[],
   };
 }
 
 export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === "dark";
   const queryClient = useQueryClient();
 
   const {
@@ -130,56 +121,62 @@ export default function HomeScreen() {
       className="flex-1 bg-[#f8f9fa] dark:bg-zinc-950 px-4"
       style={{ paddingTop: safeTopPadding }}
     >
-      {isLoading ? (
-        <StudentHomeSkeleton />
-      ) : (
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: 120 }}
-          refreshControl={
-            <RefreshControl
-              refreshing={isRefetching}
-              onRefresh={() => {
-                void refetch();
-                void queryClient.invalidateQueries({ queryKey: ["student-streak"] });
-                void queryClient.invalidateQueries({ queryKey: ["today-workout-hero"] });
-              }}
-              tintColor="#59C83A"
-              colors={["#59C83A"]}
-            />
-          }
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 120 }}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefetching}
+            onRefresh={() => {
+              void refetch();
+              void queryClient.invalidateQueries({ queryKey: ["student-streak"] });
+              void queryClient.invalidateQueries({ queryKey: ["today-workout-hero"] });
+            }}
+            tintColor="#59C83A"
+            colors={["#59C83A"]}
+          />
+        }
+      >
+        {/* 1. CABEÇALHO ANIMADO */}
+        <MotiView
+          from={{ opacity: 0, translateY: -10 }}
+          animate={{ opacity: 1, translateY: 0 }}
+          transition={{
+            type: "spring",
+            damping: 18,
+            stiffness: 120,
+          } as any}
+          className="my-3"
         >
-          {/* 1. CABEÇALHO ANIMADO */}
-          <MotiView
-            from={{ opacity: 0, translateY: -10 }}
-            animate={{ opacity: 1, translateY: 0 }}
-            transition={{
-              type: "spring",
-              damping: 18,
-              stiffness: 120,
-            } as any}
-            className="my-3"
-          >
-            <Text className="text-xl font-outfit text-[#1b1b1d] dark:text-white tracking-tight">
-              Treino Pesado Academia
-            </Text>
+          <Text className="text-xl font-outfit text-[#1b1b1d] dark:text-white tracking-tight">
+            Treino Pesado Academia
+          </Text>
+          {isLoading ? (
+            <View className="mt-1">
+              <Skeleton width={130} height={14} borderRadius={4} />
+            </View>
+          ) : (
             <Text className="text-xs font-sans-semibold text-[#71717a] dark:text-zinc-400 mt-0.5">
               Bem-vindo, {userName}!
             </Text>
-          </MotiView>
+          )}
+        </MotiView>
 
-          {/* 3. CARD HERO TREINO DE HOJE */}
-          <TodayWorkoutHeroCard />
-          {/* 2. CARD DE OFENSIVA SEMANAL + ESCUDO DE DESCANSO */}
-          <StreakBadgeCard />
+        {/* 2. CARD HERO TREINO DE HOJE (MONTA IMEDIATAMENTE) */}
+        <TodayWorkoutHeroCard />
 
+        {/* 3. CARD DE OFENSIVA SEMANAL + ESCUDO DE DESCANSO (MONTA IMEDIATAMENTE) */}
+        <StreakBadgeCard />
 
-          {/* TÍTULO DA SEÇÃO */}
-          <Text className="text-sm font-outfit text-[#1b1b1d] dark:text-white mb-3">
-            Grupos Musculares
-          </Text>
+        {/* TÍTULO DA SEÇÃO */}
+        <Text className="text-sm font-outfit text-[#1b1b1d] dark:text-white mb-3">
+          Grupos Musculares
+        </Text>
 
-          {/* 4. GRADE DE CATEGORIAS */}
+        {/* 4. GRADE DE CATEGORIAS */}
+        {isLoading ? (
+          <CategoriesGridSkeleton />
+        ) : (
           <View className="flex-row flex-wrap justify-between">
             {categories.map((category, index) => (
               <MotiView
@@ -236,8 +233,8 @@ export default function HomeScreen() {
               </MotiView>
             ))}
           </View>
-        </ScrollView>
-      )}
+        )}
+      </ScrollView>
     </View>
   );
 }
